@@ -9,7 +9,10 @@
   - All product and diagnostic APIs live under `/api/v1`.
   - Implemented v1 endpoints:
     - `GET /api/v1/health`: Readiness probe checking PostgreSQL, Redis, and Qdrant (supports `?strict=true` to return HTTP `503` when degraded).
-    - `POST /api/v1/contact`: Public contact enquiry submission endpoint (`201 Created`). Enforces Pydantic validation, honeypot spam filtering (`400`), Redis-backed / in-memory fallback rate limiting (`429` with `Retry-After`), SHA-256 duplicate-submission protection (`409`), and database persistence (`503` if database persistence is unavailable). Reports `email_delivery_configured` truthfully (`false` until SMTP and `CONTACT_NOTIFICATION_EMAIL` are configured).
+    - `POST /api/v1/contact`: Public contact enquiry submission endpoint (`201 Created`). Enforces Pydantic validation, honeypot spam filtering (`400`), rate limiting (`429` with `Retry-After`), SHA-256 duplicate protection (`409`), and database persistence (`503` if unavailable).
+    - `/api/v1/auth/*`: CSRF cookie, owner registration, email verification, resend verification, password login, refresh token rotation, current profile (`GET /api/v1/auth/me` with organization RBAC roles/effective permissions and platform role indicators), password forgot/reset, session listing/revocation, and logout.
+    - `/api/v1/rbac/*`: Permission catalog, system/custom roles CRUD, member directory, multi-role assignments (`PUT`/`POST`/`DELETE`), member status management, resource-level authorization checks (`/authorization/check`), resource access policies (`/policies`), and organization RBAC audit logs (`/audit-logs`). All state-changing routes enforce `enforce_csrf_protection` and granular RBAC permissions.
+    - `/api/v1/platform/*`: Isolated Platform Super Admin permission catalog, role catalog, role assignments with recorded justification, and platform audit logs—strictly gated by `platform.*` permissions.
 
 ## 2. Standard Error Envelope
 

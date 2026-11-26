@@ -1,7 +1,7 @@
 "use client";
 
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { ArrowRight, LogOut, Menu, ShieldCheck, X } from "lucide-react";
+import { ArrowRight, LogOut, Menu, ShieldCheck, Users, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -10,6 +10,7 @@ import { ThemeToggle } from "@/components/theme-toggle";
 import { ActionButton, ActionLink } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
 import { PRIMARY_NAV_LINKS } from "@/lib/navigation";
+import { hasAnyOrgPermission, hasOrgPermission } from "@/lib/rbac";
 import { useAuth } from "@/providers/auth-provider";
 
 export function SiteHeader() {
@@ -54,6 +55,11 @@ export function SiteHeader() {
   };
 
   const isAuthenticated = status === "authenticated" && user !== null;
+  const canManageTeamOrRoles =
+    isAuthenticated && hasAnyOrgPermission(user, ["members.read", "roles.read"]);
+  const rbacSettingsHref = hasOrgPermission(user, "members.read")
+    ? "/app/settings/team"
+    : "/app/settings/roles";
 
   return (
     <header
@@ -101,6 +107,12 @@ export function SiteHeader() {
           <ThemeToggle compact />
           {isAuthenticated ? (
             <>
+              {canManageTeamOrRoles && (
+                <ActionLink href={rbacSettingsHref} variant="outline" size="sm" className="px-3.5">
+                  <Users className="h-3.5 w-3.5 text-accent" aria-hidden="true" />
+                  <span>Team & Roles</span>
+                </ActionLink>
+              )}
               <ActionLink href="/account/sessions" variant="outline" size="sm" className="px-3.5">
                 <ShieldCheck className="h-3.5 w-3.5 text-ok" aria-hidden="true" />
                 <span>Sessions</span>
@@ -197,6 +209,17 @@ export function SiteHeader() {
               <div className="mt-3 flex flex-col gap-2 border-t border-line pt-3">
                 {isAuthenticated ? (
                   <>
+                    {canManageTeamOrRoles && (
+                      <ActionLink
+                        href={rbacSettingsHref}
+                        variant="outline"
+                        onClick={() => setMobileOpen(false)}
+                        className="w-full"
+                      >
+                        <Users className="h-4 w-4 text-accent" aria-hidden="true" />
+                        <span>Team & Roles</span>
+                      </ActionLink>
+                    )}
                     <ActionLink
                       href="/account/sessions"
                       variant="outline"

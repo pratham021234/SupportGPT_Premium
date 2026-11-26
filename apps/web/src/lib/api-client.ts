@@ -16,6 +16,16 @@ import type {
   UserProfile,
   VerifyEmailResponse,
 } from "@/types/auth";
+import type {
+  CreateCustomRolePayload,
+  OrganizationMember,
+  OrganizationMembersListResponse,
+  PermissionCatalogResponse,
+  RbacAuditLogsListResponse,
+  RoleDetail,
+  RolesListResponse,
+  UpdateCustomRolePayload,
+} from "@/types/rbac";
 
 export class ApiClientError extends Error {
   readonly status: number;
@@ -236,5 +246,105 @@ export async function revokeUserSession(sessionId: string): Promise<GenericActio
   return apiFetch<GenericActionResponse>(`/api/v1/auth/sessions/${encodeURIComponent(sessionId)}`, {
     method: "DELETE",
     includeCsrf: true,
+  });
+}
+
+export function fetchRbacPermissions(): Promise<PermissionCatalogResponse> {
+  return apiFetch<PermissionCatalogResponse>("/api/v1/rbac/permissions", {
+    method: "GET",
+  });
+}
+
+export function fetchRbacRoles(): Promise<RolesListResponse> {
+  return apiFetch<RolesListResponse>("/api/v1/rbac/roles", {
+    method: "GET",
+  });
+}
+
+export function fetchRbacRole(roleId: string): Promise<RoleDetail> {
+  return apiFetch<RoleDetail>(`/api/v1/rbac/roles/${encodeURIComponent(roleId)}`, {
+    method: "GET",
+  });
+}
+
+export async function createCustomRole(payload: CreateCustomRolePayload): Promise<RoleDetail> {
+  await ensureCsrfToken();
+  return apiFetch<RoleDetail>("/api/v1/rbac/roles", {
+    method: "POST",
+    includeCsrf: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateCustomRole(
+  roleId: string,
+  payload: UpdateCustomRolePayload,
+): Promise<RoleDetail> {
+  await ensureCsrfToken();
+  return apiFetch<RoleDetail>(`/api/v1/rbac/roles/${encodeURIComponent(roleId)}`, {
+    method: "PATCH",
+    includeCsrf: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteCustomRole(roleId: string): Promise<GenericActionResponse> {
+  await ensureCsrfToken();
+  return apiFetch<GenericActionResponse>(`/api/v1/rbac/roles/${encodeURIComponent(roleId)}`, {
+    method: "DELETE",
+    includeCsrf: true,
+  });
+}
+
+export function fetchOrganizationMembers(params?: {
+  search?: string;
+  status?: string;
+}): Promise<OrganizationMembersListResponse> {
+  const qs = new URLSearchParams();
+  if (params?.search?.trim()) qs.set("search", params.search.trim());
+  if (params?.status?.trim() && params.status !== "all") qs.set("status", params.status.trim());
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  return apiFetch<OrganizationMembersListResponse>(`/api/v1/rbac/members${suffix}`, {
+    method: "GET",
+  });
+}
+
+export async function setMemberRoles(
+  membershipId: string,
+  roleIds: string[],
+): Promise<OrganizationMember> {
+  await ensureCsrfToken();
+  return apiFetch<OrganizationMember>(
+    `/api/v1/rbac/members/${encodeURIComponent(membershipId)}/roles`,
+    {
+      method: "PUT",
+      includeCsrf: true,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ role_ids: roleIds }),
+    },
+  );
+}
+
+export async function updateMemberStatus(
+  membershipId: string,
+  status: "active" | "suspended",
+): Promise<OrganizationMember> {
+  await ensureCsrfToken();
+  return apiFetch<OrganizationMember>(
+    `/api/v1/rbac/members/${encodeURIComponent(membershipId)}/status`,
+    {
+      method: "PATCH",
+      includeCsrf: true,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status }),
+    },
+  );
+}
+
+export function fetchRbacAuditLogs(limit = 50): Promise<RbacAuditLogsListResponse> {
+  return apiFetch<RbacAuditLogsListResponse>(`/api/v1/rbac/audit-logs?limit=${limit}`, {
+    method: "GET",
   });
 }

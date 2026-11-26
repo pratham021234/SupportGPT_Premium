@@ -16,7 +16,15 @@ from app.models.email_verification_token import EmailVerificationToken
 from app.models.organization import Organization
 from app.models.organization_membership import OrganizationMembership
 from app.models.password_reset_token import PasswordResetToken
+from app.models.platform_rbac import (
+    PlatformRole,
+    PlatformRoleAssignment,
+    PlatformRolePermission,
+)
+from app.models.role import Role
+from app.models.role_permission import RolePermission
 from app.models.user import User
+from app.models.user_role_assignment import UserRoleAssignment
 
 
 class AuthRepository:
@@ -25,12 +33,20 @@ class AuthRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
+    def _user_load_options(self) -> tuple[Any, ...]:
+        return (
+            selectinload(User.memberships).selectinload(OrganizationMembership.organization),
+            selectinload(User.memberships)
+            .selectinload(OrganizationMembership.role_assignments)
+            .selectinload(UserRoleAssignment.role)
+            .selectinload(Role.role_permissions)
+            .selectinload(RolePermission.permission),
+        )
+
     async def get_user_by_email(self, email: str) -> User | None:
         stmt = (
             select(User)
-            .options(
-                selectinload(User.memberships).selectinload(OrganizationMembership.organization)
-            )
+            .options(*self._user_load_options())
             .where(User.email == email.lower())
             .limit(1)
         )
@@ -38,16 +54,31 @@ class AuthRepository:
         return result.scalar_one_or_none()
 
     async def get_user_by_id(self, user_id: UUID) -> User | None:
-        stmt = (
-            select(User)
-            .options(
-                selectinload(User.memberships).selectinload(OrganizationMembership.organization)
-            )
-            .where(User.id == user_id)
-            .limit(1)
-        )
+        stmt = select(User).options(*self._user_load_options()).where(User.id == user_id).limit(1)
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
+
+    async def get_active_platform_assignments(
+        self, *, user_id: UUID, now: datetime
+    ) -> list[PlatformRoleAssignment]:
+        stmt = (
+            select(PlatformRoleAssignment)
+            .options(
+                selectinload(PlatformRoleAssignment.platform_role)
+                .selectinload(PlatformRole.role_permissions)
+                .selectinload(PlatformRolePermission.platform_permission)
+            )
+            .where(
+                PlatformRoleAssignment.user_id == user_id,
+                PlatformRoleAssignment.revoked_at.is_(None),
+            )
+        )
+        rows = list((await self._session.execute(stmt)).scalars().all())
+        return [
+            row
+            for row in rows
+            if row.expires_at is None or row.expires_at.replace(tzinfo=now.tzinfo) > now
+        ]
 
     async def organization_slug_exists(self, slug: str) -> bool:
         stmt = select(Organization.id).where(Organization.slug == slug).limit(1)
@@ -60,10 +91,11 @@ class AuthRepository:
         user: User,
         organization: Organization,
         membership: OrganizationMembership,
+        owner_role_id: UUID,
         verification_token: EmailVerificationToken,
         audit_event: AuthenticationAuditEvent,
     ) -> None:
-        """Stage user, organization, owner membership, token, and audit inside one transaction."""
+        """Stage user, org, owner membership, role assignment, token, and audit atomically."""
         self._session.add(user)
         await self._session.flush()
 
@@ -74,6 +106,15 @@ class AuthRepository:
         membership.user_id = user.id
         membership.organization_id = organization.id
         self._session.add(membership)
+        await self._session.flush()
+
+        self._session.add(
+            UserRoleAssignment(
+                membership_id=membership.id,
+                role_id=owner_role_id,
+                assigned_by_user_id=user.id,
+            )
+        )
 
         verification_token.user_id = user.id
         self._session.add(verification_token)

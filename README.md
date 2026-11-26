@@ -2,8 +2,8 @@
 
 **SupportGPT** is an enterprise-grade, multi-tenant AI customer support SaaS platform.
 
-> **Current Stage — Prompt 2 (Public Website + Authentication & Session Security)**
-> This repository contains the verified technical foundation, the public-facing SupportGPT website, the persisted `POST /api/v1/contact` enquiry flow, and complete authentication/session security (`/sign-up`, `/sign-in`, `/verify-email`, `/verification-*`, `/forgot-password`, `/reset-password`, `/account/sessions` backed by `/api/v1/auth/*` and Alembic migration `0002_auth_tables`). Configurable RBAC UI, invitations, ticketing, and AI product modules will be built in subsequent phases.
+> **Current Stage — Prompt 3 (Public Website + Authentication + Enterprise RBAC)**
+> This repository contains the verified technical foundation, the public-facing SupportGPT website, the persisted `POST /api/v1/contact` enquiry flow, complete authentication/session security (`/sign-up`, `/sign-in`, `/verify-email`, `/verification-*`, `/forgot-password`, `/reset-password`, `/account/sessions`), and multi-tenant Enterprise RBAC (`/app/settings/team`, `/app/settings/roles`, `/app/settings/roles/[roleId]` backed by `/api/v1/rbac/*`, `/api/v1/platform/*`, and Alembic migration `0003_rbac_tables`). Invitations, ticketing, inbox, knowledge/RAG, and AI product modules will be built in subsequent phases.
 
 ---
 
@@ -216,6 +216,7 @@ _(Replace `.\.venv\Scripts\...` with `.venv/bin/...` on macOS/Linux.)_
 
 - [Architecture Overview](docs/ARCHITECTURE.md)
 - [Authentication & Session Security](docs/AUTHENTICATION.md)
+- [Enterprise RBAC & Authorization](docs/RBAC.md)
 - [Database & Storage Design](docs/DATABASE_DESIGN.md)
 - [API Conventions](docs/API_CONVENTIONS.md)
 - [Security Baseline](docs/SECURITY.md)

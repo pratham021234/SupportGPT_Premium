@@ -5,6 +5,9 @@ export interface OrganizationSummary {
   name: string;
   slug: string;
   role: string;
+  roles?: string[];
+  role_names?: string[];
+  effective_permissions?: string[];
   status: string;
   is_default: boolean;
 }
@@ -17,6 +20,9 @@ export interface UserProfile {
   status: string;
   memberships: OrganizationSummary[];
   current_organization: OrganizationSummary | null;
+  is_platform_admin?: boolean;
+  platform_roles?: string[];
+  platform_permissions?: string[];
 }
 
 export interface AuthSessionResponse {

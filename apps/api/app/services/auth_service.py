@@ -33,6 +33,7 @@ from app.models.email_verification_token import EmailVerificationToken
 from app.models.organization import Organization
 from app.models.organization_membership import OrganizationMembership
 from app.models.password_reset_token import PasswordResetToken
+from app.models.platform_rbac import PlatformRoleAssignment
 from app.models.user import User
 from app.repositories.auth_repository import AuthRepository
 from app.schemas.auth import (
@@ -52,6 +53,7 @@ from app.schemas.auth import (
     VerifyEmailResponse,
 )
 from app.services.email_service import AuthEmailService
+from app.services.rbac_seed import ensure_rbac_seeded
 
 logger = get_logger(__name__)
 
@@ -77,21 +79,46 @@ def _slugify_org_name(name: str) -> str:
 def _build_user_profile(
     user: User,
     active_org_id: UUID | None = None,
+    platform_assignments: list[PlatformRoleAssignment] | None = None,
 ) -> UserProfile:
     active_memberships = [
         m for m in user.memberships if m.status == "active" and m.organization is not None
     ]
-    summaries = [
-        OrganizationSummary(
-            id=m.organization.id,
-            name=m.organization.name,
-            slug=m.organization.slug,
-            role=m.role,
-            status=m.organization.status,
-            is_default=m.is_default,
+    summaries: list[OrganizationSummary] = []
+    for membership in active_memberships:
+        valid_assignments = [
+            assignment
+            for assignment in membership.role_assignments
+            if assignment.role is not None
+            and (
+                assignment.role.organization_id is None
+                or assignment.role.organization_id == membership.organization.id
+            )
+        ]
+        role_slugs = [a.role.slug for a in valid_assignments]
+        role_names = [a.role.name for a in valid_assignments]
+        perm_keys = sorted(
+            {
+                rp.permission.key
+                for a in valid_assignments
+                for rp in a.role.role_permissions
+                if rp.permission is not None
+            }
         )
-        for m in active_memberships
-    ]
+        primary_role = role_slugs[0] if role_slugs else membership.role
+        summaries.append(
+            OrganizationSummary(
+                id=membership.organization.id,
+                name=membership.organization.name,
+                slug=membership.organization.slug,
+                role=primary_role,
+                roles=role_slugs,
+                role_names=role_names,
+                effective_permissions=perm_keys,
+                status=membership.organization.status,
+                is_default=membership.is_default,
+            )
+        )
 
     current_org: OrganizationSummary | None = None
     if active_org_id is not None:
@@ -101,6 +128,15 @@ def _build_user_profile(
     if current_org is None and summaries:
         current_org = summaries[0]
 
+    plat_roles: list[str] = []
+    plat_perms: set[str] = set()
+    for pa in platform_assignments or []:
+        if pa.platform_role is not None:
+            plat_roles.append(pa.platform_role.slug)
+            for prp in pa.platform_role.role_permissions:
+                if prp.platform_permission is not None:
+                    plat_perms.add(prp.platform_permission.key)
+
     return UserProfile(
         id=user.id,
         full_name=user.full_name,
@@ -109,6 +145,9 @@ def _build_user_profile(
         status=user.status,
         memberships=summaries,
         current_organization=current_org,
+        is_platform_admin=len(plat_roles) > 0,
+        platform_roles=sorted(set(plat_roles)),
+        platform_permissions=sorted(plat_perms),
     )
 
 
@@ -163,6 +202,7 @@ class AuthService:
         expires_at = now + timedelta(hours=self._settings.EMAIL_VERIFICATION_EXPIRE_HOURS)
 
         try:
+            owner_role = await ensure_rbac_seeded(self._session)
             org_slug = await self._unique_org_slug(payload.organization_name)
             user = User(
                 full_name=payload.full_name,
@@ -197,6 +237,7 @@ class AuthService:
                 user=user,
                 organization=organization,
                 membership=membership,
+                owner_role_id=owner_role.id,
                 verification_token=verification_token,
                 audit_event=audit_event,
             )
@@ -537,7 +578,10 @@ class AuthService:
             user.password_hash = hash_password(payload.password)
         user.last_login_at = now
 
-        profile = _build_user_profile(user)
+        platform_assignments = await self._repo.get_active_platform_assignments(
+            user_id=user.id, now=now
+        )
+        profile = _build_user_profile(user, platform_assignments=platform_assignments)
         current_org_id = profile.current_organization.id if profile.current_organization else None
         refresh_days = (
             self._settings.REMEMBER_ME_EXPIRE_DAYS
@@ -689,7 +733,14 @@ class AuthService:
             generation=next_generation,
             settings=self._settings,
         )
-        profile = _build_user_profile(user, active_org_id=auth_session.organization_id)
+        platform_assignments = await self._repo.get_active_platform_assignments(
+            user_id=user.id, now=now
+        )
+        profile = _build_user_profile(
+            user,
+            active_org_id=auth_session.organization_id,
+            platform_assignments=platform_assignments,
+        )
         current_org_id = profile.current_organization.id if profile.current_organization else None
         access_token = create_access_token(
             user_id=user.id,
@@ -774,7 +825,14 @@ class AuthService:
             auth_session.last_active_at = now
             await self._session.commit()
 
-        profile = _build_user_profile(user, active_org_id=auth_session.organization_id)
+        platform_assignments = await self._repo.get_active_platform_assignments(
+            user_id=user.id, now=now
+        )
+        profile = _build_user_profile(
+            user,
+            active_org_id=auth_session.organization_id,
+            platform_assignments=platform_assignments,
+        )
         return (user, auth_session, profile)
 
     async def logout(

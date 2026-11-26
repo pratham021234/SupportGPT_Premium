@@ -157,6 +157,9 @@ class OrganizationSummary(BaseModel):
     name: str
     slug: str
     role: str
+    roles: list[str] = Field(default_factory=list)
+    role_names: list[str] = Field(default_factory=list)
+    effective_permissions: list[str] = Field(default_factory=list)
     status: str
     is_default: bool
 
@@ -171,6 +174,9 @@ class UserProfile(BaseModel):
     status: str
     memberships: list[OrganizationSummary]
     current_organization: OrganizationSummary | None = None
+    is_platform_admin: bool = False
+    platform_roles: list[str] = Field(default_factory=list)
+    platform_permissions: list[str] = Field(default_factory=list)
 
 
 class AuthSessionResponse(BaseModel):

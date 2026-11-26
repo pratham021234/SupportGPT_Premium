@@ -33,11 +33,13 @@ This document defines the security controls implemented in Prompt 0 and the mand
 - **CSRF & Origin Controls**: State-changing auth requests validate `Origin`/`Referer` against `TRUSTED_ORIGINS`/`CORS_ORIGINS`; cookie-authenticated mutations enforce signed double-submit `X-CSRF-Token` verification.
 - **Passwords & Tokens**: Passwords hashed with Argon2id (10–128 chars); verification, password reset, and refresh tokens are hashed with SHA-256 before persistence and never logged or exposed in API responses. See [AUTHENTICATION.md](AUTHENTICATION.md) for full details.
 
-## 4. Multi-Tenant & Authorization Principles (For Upcoming Phases)
+## 4. Multi-Tenant RBAC & Authorization Controls (Implemented in Prompt 3)
 
-1. **Backend as Security Source of Truth**: All authentication, session verification, RBAC role resolution, and permission checks must run in FastAPI dependencies on the backend. Frontend route guards are purely UX hints.
-2. **Never Trust Client-Supplied Tenant IDs**: Future routes must derive `TenantContext.organization_id` (`app/core/security.py`) from authenticated membership/session state—or verify explicit membership on backend when switching workspaces—never blindly trusting an `X-Organization-ID` header or body `organization_id`.
-3. **Database & Vector Tenant Scoping**:
-   - Tenant-owned SQLAlchemy models inherit `TenantScopedMixin` and every query/repository method must filter explicitly by `TenantContext.organization_id`.
+1. **Backend as Security Source of Truth (`apps/api/app/api/deps.py`, `apps/api/app/services/authorization_service.py`)**: All authentication, session verification, multi-role aggregation, permission checks (`require_permissions`, `require_any_permission`, `require_platform_permissions`), and resource-level policy evaluations execute on the backend. Frontend route guards and permission helpers are UX hints only.
+2. **Never Trust Unverified Client Tenant Headers**: `get_current_auth` populates `TenantContext` strictly from verified session and active `organization_memberships` records. When optional `X-Organization-Id` is sent for multi-org selection, the backend validates active membership for that workspace and rejects unauthorized IDs with `403`.
+3. **Delegation, Last-Owner & Cross-Tenant Protections**: Actors cannot grant permissions they do not hold, cannot assign platform permissions inside org roles, cannot modify/delete global system templates, and cannot leave an organization without at least one active Organization Owner (`409 last_owner_protected`). Cross-tenant resource lookups return non-disclosing `404` responses. See [RBAC.md](RBAC.md).
+4. **Isolated Platform Administration**: Platform Super Admin roles (`platform_roles`, `platform_permissions`, `platform_role_assignments`) are strictly isolated from tenant tables and require explicit expiration/justification tracking plus `platform_audit_events`.
+5. **Database & Vector Tenant Scoping**:
+   - Tenant-owned SQLAlchemy models inherit `TenantScopedMixin` and every query/repository method filters explicitly by `TenantContext.organization_id`.
    - Vector search contracts (`app/integrations/vector/base.py`) require `organization_id` on every upsert, search, and deletion call.
-4. **AI Action & Prompt Injection Safety**: Future AI tool executions and action workflows will execute only within verified tenant boundaries with explicit approval gates and audit logging.
+6. **AI Action & Prompt Injection Safety**: Future AI tool executions and action workflows will execute only within verified tenant boundaries with explicit approval gates and audit logging.

@@ -13,6 +13,7 @@ from app.db.base import Base, TimestampMixin
 if TYPE_CHECKING:
     from app.models.organization import Organization
     from app.models.user import User
+    from app.models.user_role_assignment import UserRoleAssignment
 
 
 class OrganizationMembership(Base, TimestampMixin):
@@ -44,4 +45,9 @@ class OrganizationMembership(Base, TimestampMixin):
     organization: Mapped[Organization] = relationship(
         "Organization",
         back_populates="memberships",
+    )
+    role_assignments: Mapped[list[UserRoleAssignment]] = relationship(
+        "UserRoleAssignment",
+        back_populates="membership",
+        cascade="all, delete-orphan",
     )

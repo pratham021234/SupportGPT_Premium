@@ -1,12 +1,13 @@
 "use client";
 
-import { ArrowLeft, LogOut } from "lucide-react";
+import { ArrowLeft, KeyRound, LogOut, Users } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 import { BrandLogo } from "@/components/brand/logo";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { ActionButton } from "@/components/ui/button";
+import { hasAnyOrgPermission, hasOrgPermission } from "@/lib/rbac";
 import { useAuth } from "@/providers/auth-provider";
 
 export function AccountShell({ children }: { children: ReactNode }) {
@@ -17,6 +18,11 @@ export function AccountShell({ children }: { children: ReactNode }) {
     await signOut();
     router.replace("/sign-in");
   };
+
+  const canManageWorkspaceRbac = hasAnyOrgPermission(user, ["members.read", "roles.read"]);
+  const rbacHref = hasOrgPermission(user, "members.read")
+    ? "/app/settings/team"
+    : "/app/settings/roles";
 
   return (
     <div className="flex min-h-dvh flex-col bg-canvas">
@@ -32,6 +38,19 @@ export function AccountShell({ children }: { children: ReactNode }) {
           </div>
 
           <div className="flex items-center gap-2.5">
+            {canManageWorkspaceRbac && (
+              <Link
+                href={rbacHref}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-elevated px-2.5 py-1.5 text-xs font-medium text-ink transition-colors hover:border-line-strong"
+              >
+                {hasOrgPermission(user, "members.read") ? (
+                  <Users className="h-3.5 w-3.5 text-accent" aria-hidden="true" />
+                ) : (
+                  <KeyRound className="h-3.5 w-3.5 text-accent" aria-hidden="true" />
+                )}
+                <span>Team & Roles</span>
+              </Link>
+            )}
             <Link
               href="/"
               className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-ink-secondary transition-colors hover:text-ink"
