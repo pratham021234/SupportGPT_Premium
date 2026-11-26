@@ -2,8 +2,8 @@
 
 **SupportGPT** is an enterprise-grade, multi-tenant AI customer support SaaS platform.
 
-> **Current Stage — Prompt 1 (Technical Foundation + Public Website)**
-> This repository contains the verified technical foundation, the complete public-facing SupportGPT website (`/`, `/about`, `/features`, `/solutions`, `/how-it-works`, `/pricing`, `/contact`, `/faq`), and the persisted `POST /api/v1/contact` backend enquiry flow (`contact_messages` table + Alembic migration `0001_contact_messages`). Authenticated dashboards, RBAC, ticketing, and live AI workflows will be built incrementally on top of this foundation.
+> **Current Stage — Prompt 2 (Public Website + Authentication & Session Security)**
+> This repository contains the verified technical foundation, the public-facing SupportGPT website, the persisted `POST /api/v1/contact` enquiry flow, and complete authentication/session security (`/sign-up`, `/sign-in`, `/verify-email`, `/verification-*`, `/forgot-password`, `/reset-password`, `/account/sessions` backed by `/api/v1/auth/*` and Alembic migration `0002_auth_tables`). Configurable RBAC UI, invitations, ticketing, and AI product modules will be built in subsequent phases.
 
 ---
 
@@ -215,6 +215,7 @@ _(Replace `.\.venv\Scripts\...` with `.venv/bin/...` on macOS/Linux.)_
 ## Documentation Index
 
 - [Architecture Overview](docs/ARCHITECTURE.md)
+- [Authentication & Session Security](docs/AUTHENTICATION.md)
 - [Database & Storage Design](docs/DATABASE_DESIGN.md)
 - [API Conventions](docs/API_CONVENTIONS.md)
 - [Security Baseline](docs/SECURITY.md)

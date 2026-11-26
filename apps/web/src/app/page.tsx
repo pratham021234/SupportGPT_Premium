@@ -102,7 +102,7 @@ export default function HomePage() {
               </div>
 
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-                <ActionLink href="/contact?enquiry=sales" size="lg">
+                <ActionLink href="/sign-up" size="lg">
                   <span>Get Started</span>
                   <ArrowRight className="h-4 w-4" aria-hidden="true" />
                 </ActionLink>

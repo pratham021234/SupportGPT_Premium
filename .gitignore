@@ -16,6 +16,7 @@ __pycache__/
 *.egg-info/
 .Python
 apps/api/.venv/
+apps/api/.dev_outbox/
 .venv/
 venv/
 .pytest_cache/

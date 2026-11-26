@@ -67,14 +67,36 @@ class Settings(BaseSettings):
     CORS_ORIGINS: list[str] = Field(
         default_factory=lambda: ["http://localhost:3000", "http://127.0.0.1:3000"]
     )
+    TRUSTED_ORIGINS: list[str] = Field(
+        default_factory=lambda: ["http://localhost:3000", "http://127.0.0.1:3000"]
+    )
     TRUSTED_HOSTS: list[str] = Field(default_factory=lambda: ["localhost", "127.0.0.1"])
+    FRONTEND_PUBLIC_URL: str = "http://localhost:3000"
 
-    # Security baseline
+    # Security baseline & authentication sessions
     SECRET_KEY: SecretStr = SecretStr("dev-only-insecure-secret-key-change-before-staging")
     SESSION_COOKIE_NAME: str = "supportgpt_session"
     SESSION_COOKIE_HTTPONLY: bool = True
     SESSION_COOKIE_SECURE: bool = False
     SESSION_COOKIE_SAMESITE: SameSitePolicy = "lax"
+    ACCESS_COOKIE_NAME: str = "supportgpt_access"
+    REFRESH_COOKIE_NAME: str = "supportgpt_refresh"
+    CSRF_COOKIE_NAME: str = "supportgpt_csrf"
+    CSRF_HEADER_NAME: str = "X-CSRF-Token"
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = Field(default=15, ge=5, le=120)
+    REFRESH_SESSION_EXPIRE_DAYS: int = Field(default=7, ge=1, le=90)
+    REMEMBER_ME_EXPIRE_DAYS: int = Field(default=30, ge=1, le=180)
+    EMAIL_VERIFICATION_EXPIRE_HOURS: int = Field(default=24, ge=1, le=168)
+    PASSWORD_RESET_EXPIRE_MINUTES: int = Field(default=30, ge=5, le=240)
+    RATE_LIMIT_ALLOW_IN_MEMORY_FALLBACK: bool | None = None
+    LOGIN_RATE_LIMIT_MAX_ATTEMPTS: int = Field(default=5, ge=1, le=50)
+    LOGIN_RATE_LIMIT_WINDOW_SECONDS: int = Field(default=900, ge=30, le=86400)
+    REGISTER_RATE_LIMIT_MAX_REQUESTS: int = Field(default=5, ge=1, le=50)
+    REGISTER_RATE_LIMIT_WINDOW_SECONDS: int = Field(default=600, ge=30, le=86400)
+    RESEND_VERIFICATION_RATE_LIMIT_MAX_REQUESTS: int = Field(default=3, ge=1, le=20)
+    RESEND_VERIFICATION_RATE_LIMIT_WINDOW_SECONDS: int = Field(default=600, ge=30, le=86400)
+    PASSWORD_RESET_RATE_LIMIT_MAX_REQUESTS: int = Field(default=5, ge=1, le=50)
+    PASSWORD_RESET_RATE_LIMIT_WINDOW_SECONDS: int = Field(default=900, ge=30, le=86400)
 
     # PostgreSQL
     DATABASE_URL: str = (
@@ -105,18 +127,28 @@ class Settings(BaseSettings):
     OPENAI_API_KEY: SecretStr | None = None
     ANTHROPIC_API_KEY: SecretStr | None = None
 
-    # Contact & Optional Outbound Notification
+    # Contact & Optional Outbound Email
     CONTACT_NOTIFICATION_EMAIL: str | None = None
     SMTP_HOST: str | None = None
     SMTP_PORT: int = Field(default=587, ge=1, le=65535)
     SMTP_USER: str | None = None
     SMTP_PASSWORD: SecretStr | None = None
     SMTP_USE_TLS: bool = True
+    SMTP_FROM_EMAIL: str | None = None
+    SMTP_FROM_NAME: str = "SupportGPT"
+    SMTP_TIMEOUT_SECONDS: float = Field(default=10.0, gt=0.5, le=60.0)
+    DEV_AUTH_OUTBOX_ENABLED: bool = False
     CONTACT_RATE_LIMIT_MAX_REQUESTS: int = Field(default=5, ge=1, le=100)
     CONTACT_RATE_LIMIT_WINDOW_SECONDS: int = Field(default=600, ge=10, le=86400)
     CONTACT_DUPLICATE_WINDOW_SECONDS: int = Field(default=600, ge=10, le=86400)
 
-    @field_validator("CORS_ORIGINS", "TRUSTED_HOSTS", "AI_FALLBACK_PROVIDERS", mode="before")
+    @field_validator(
+        "CORS_ORIGINS",
+        "TRUSTED_ORIGINS",
+        "TRUSTED_HOSTS",
+        "AI_FALLBACK_PROVIDERS",
+        mode="before",
+    )
     @classmethod
     def _validate_list_settings(cls, value: Any) -> list[str]:
         return _parse_string_list(value)
@@ -131,6 +163,9 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _enforce_environment_security(self) -> Settings:
+        if self.ENVIRONMENT != "development" and self.DEV_AUTH_OUTBOX_ENABLED:
+            raise ValueError("DEV_AUTH_OUTBOX_ENABLED is strictly allowed in development only.")
+
         if self.ENVIRONMENT in ("staging", "production"):
             secret_val = self.SECRET_KEY.get_secret_value()
             if len(secret_val) < 32 or any(
@@ -140,9 +175,10 @@ class Settings(BaseSettings):
                     "SECRET_KEY must be a strong, non-placeholder secret (>=32 chars) "
                     f"in {self.ENVIRONMENT}."
                 )
-            if "*" in self.CORS_ORIGINS:
+            if "*" in self.CORS_ORIGINS or "*" in self.TRUSTED_ORIGINS:
                 raise ValueError(
-                    f"Wildcard '*' in CORS_ORIGINS is forbidden in {self.ENVIRONMENT}."
+                    f"Wildcard '*' in CORS_ORIGINS / TRUSTED_ORIGINS is forbidden in "
+                    f"{self.ENVIRONMENT}."
                 )
             if self.ENVIRONMENT == "production":
                 if self.DEBUG:
@@ -156,13 +192,29 @@ class Settings(BaseSettings):
         return self.ENVIRONMENT == "production"
 
     @property
-    def is_contact_email_configured(self) -> bool:
+    def is_smtp_configured(self) -> bool:
         return bool(
             self.SMTP_HOST
             and self.SMTP_HOST.strip()
+            and self.SMTP_FROM_EMAIL
+            and self.SMTP_FROM_EMAIL.strip()
+        )
+
+    @property
+    def is_contact_email_configured(self) -> bool:
+        return bool(
+            self.is_smtp_configured
             and self.CONTACT_NOTIFICATION_EMAIL
             and self.CONTACT_NOTIFICATION_EMAIL.strip()
         )
+
+    @property
+    def allow_rate_limit_memory_fallback(self) -> bool:
+        if self.is_production:
+            return False
+        if self.RATE_LIMIT_ALLOW_IN_MEMORY_FALLBACK is None:
+            return True
+        return self.RATE_LIMIT_ALLOW_IN_MEMORY_FALLBACK
 
 
 @lru_cache(maxsize=1)

@@ -41,6 +41,9 @@ jobs:
       - name: Prettier format check
         run: pnpm format:check
 
+      - name: Frontend unit & auth tests
+        run: pnpm --filter @supportgpt/web test
+
       - name: Next.js production build
         run: pnpm build:web
         env:

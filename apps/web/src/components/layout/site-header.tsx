@@ -1,19 +1,23 @@
 "use client";
 
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { ArrowRight, Menu, X } from "lucide-react";
+import { ArrowRight, LogOut, Menu, ShieldCheck, X } from "lucide-react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { BrandLogo } from "@/components/brand/logo";
 import { ThemeToggle } from "@/components/theme-toggle";
-import { ActionLink } from "@/components/ui/button";
+import { ActionButton, ActionLink } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
 import { PRIMARY_NAV_LINKS } from "@/lib/navigation";
+import { useAuth } from "@/providers/auth-provider";
 
 export function SiteHeader() {
   const pathname = usePathname();
+  const router = useRouter();
   const prefersReduced = useReducedMotion();
+  const { status, user, signOut } = useAuth();
+
   const [mobileOpen, setMobileOpen] = useState(false);
   const [prevPathname, setPrevPathname] = useState(pathname);
   const [scrolled, setScrolled] = useState(false);
@@ -42,6 +46,14 @@ export function SiteHeader() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [mobileOpen]);
+
+  const handleSignOut = async () => {
+    await signOut();
+    setMobileOpen(false);
+    router.refresh();
+  };
+
+  const isAuthenticated = status === "authenticated" && user !== null;
 
   return (
     <header
@@ -87,21 +99,36 @@ export function SiteHeader() {
 
         <div className="hidden items-center gap-2 lg:flex">
           <ThemeToggle compact />
-          <Link
-            href="/sign-in"
-            className={cn(
-              "rounded-lg px-3 py-2 text-[13px] font-semibold whitespace-nowrap transition-colors",
-              pathname === "/sign-in"
-                ? "bg-elevated text-ink"
-                : "text-ink-secondary hover:bg-elevated hover:text-ink",
-            )}
-          >
-            Sign In
-          </Link>
-          <ActionLink href="/contact?enquiry=sales" size="sm" className="px-4">
-            <span>Get Started</span>
-            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-          </ActionLink>
+          {isAuthenticated ? (
+            <>
+              <ActionLink href="/account/sessions" variant="outline" size="sm" className="px-3.5">
+                <ShieldCheck className="h-3.5 w-3.5 text-ok" aria-hidden="true" />
+                <span>Sessions</span>
+              </ActionLink>
+              <ActionButton type="button" variant="ghost" size="sm" onClick={handleSignOut}>
+                <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Sign Out</span>
+              </ActionButton>
+            </>
+          ) : (
+            <>
+              <Link
+                href="/sign-in"
+                className={cn(
+                  "rounded-lg px-3 py-2 text-[13px] font-semibold whitespace-nowrap transition-colors",
+                  pathname === "/sign-in"
+                    ? "bg-elevated text-ink"
+                    : "text-ink-secondary hover:bg-elevated hover:text-ink",
+                )}
+              >
+                Sign In
+              </Link>
+              <ActionLink href="/sign-up" size="sm" className="px-4">
+                <span>Get Started</span>
+                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </ActionLink>
+            </>
+          )}
         </div>
 
         <div className="flex items-center gap-2 lg:hidden">
@@ -168,22 +195,47 @@ export function SiteHeader() {
               })}
 
               <div className="mt-3 flex flex-col gap-2 border-t border-line pt-3">
-                <ActionLink
-                  href="/sign-in"
-                  variant="outline"
-                  onClick={() => setMobileOpen(false)}
-                  className="w-full"
-                >
-                  Sign In
-                </ActionLink>
-                <ActionLink
-                  href="/contact?enquiry=sales"
-                  onClick={() => setMobileOpen(false)}
-                  className="w-full"
-                >
-                  <span>Get Started</span>
-                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
-                </ActionLink>
+                {isAuthenticated ? (
+                  <>
+                    <ActionLink
+                      href="/account/sessions"
+                      variant="outline"
+                      onClick={() => setMobileOpen(false)}
+                      className="w-full"
+                    >
+                      <ShieldCheck className="h-4 w-4 text-ok" aria-hidden="true" />
+                      <span>Active Sessions</span>
+                    </ActionLink>
+                    <ActionButton
+                      type="button"
+                      variant="secondary"
+                      onClick={handleSignOut}
+                      className="w-full"
+                    >
+                      <LogOut className="h-4 w-4" aria-hidden="true" />
+                      <span>Sign Out</span>
+                    </ActionButton>
+                  </>
+                ) : (
+                  <>
+                    <ActionLink
+                      href="/sign-in"
+                      variant="outline"
+                      onClick={() => setMobileOpen(false)}
+                      className="w-full"
+                    >
+                      Sign In
+                    </ActionLink>
+                    <ActionLink
+                      href="/sign-up"
+                      onClick={() => setMobileOpen(false)}
+                      className="w-full"
+                    >
+                      <span>Get Started</span>
+                      <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                    </ActionLink>
+                  </>
+                )}
               </div>
             </nav>
           </motion.div>

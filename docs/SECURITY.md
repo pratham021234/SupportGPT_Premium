@@ -29,7 +29,9 @@ This document defines the security controls implemented in Prompt 0 and the mand
   - `Referrer-Policy: strict-origin-when-cross-origin`
   - `Permissions-Policy: camera=(), microphone=(), geolocation=()`
 - **Frontend Security Headers (`apps/web/next.config.ts`)** & **Nginx Reverse Proxy (`infrastructure/docker/nginx/nginx.conf`)** apply matching baseline defensive headers and disable `X-Powered-By` / `server_tokens`.
-- **Session Cookie Defaults (`build_session_cookie_options`)**: Configured with `httponly=True`, `samesite="lax"`, and `secure=True` required in production.
+- **Session & Auth Cookies**: Short-lived `HttpOnly` access JWT (`supportgpt_access`), path-scoped `HttpOnly` rotating refresh token (`supportgpt_refresh` on `/api/v1/auth`), and signed double-submit CSRF cookie (`supportgpt_csrf`). `Secure=true` is mandatory in production.
+- **CSRF & Origin Controls**: State-changing auth requests validate `Origin`/`Referer` against `TRUSTED_ORIGINS`/`CORS_ORIGINS`; cookie-authenticated mutations enforce signed double-submit `X-CSRF-Token` verification.
+- **Passwords & Tokens**: Passwords hashed with Argon2id (10–128 chars); verification, password reset, and refresh tokens are hashed with SHA-256 before persistence and never logged or exposed in API responses. See [AUTHENTICATION.md](AUTHENTICATION.md) for full details.
 
 ## 4. Multi-Tenant & Authorization Principles (For Upcoming Phases)
 

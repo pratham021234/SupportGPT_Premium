@@ -31,7 +31,8 @@ export const FOOTER_SECTIONS = {
     { label: "Frequently Asked Questions", href: "/faq" },
     { label: "AI Reliability & Verification", href: "/how-it-works#verification" },
     { label: "Human Collaboration Model", href: "/features#support-operations" },
-    { label: "Workspace Access", href: "/sign-in" },
+    { label: "Create Workspace", href: "/sign-up" },
+    { label: "Workspace Sign In", href: "/sign-in" },
   ],
   trust: [
     { label: "Trust & Accountability", href: "/about#principles" },

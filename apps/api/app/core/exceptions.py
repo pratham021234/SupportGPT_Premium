@@ -143,16 +143,26 @@ def register_exception_handlers(app: FastAPI, settings: Settings) -> None:
     async def handle_validation_error(
         request: Request, exc: RequestValidationError
     ) -> JSONResponse:
+        sanitized_errors = [
+            {
+                "loc": list(err.get("loc", ())),
+                "msg": str(err.get("msg", "Invalid value.")),
+                "type": str(err.get("type", "value_error")),
+            }
+            for err in exc.errors()
+        ]
         logger.info(
-            "request_validation_failed", path=request.url.path, error_count=len(exc.errors())
+            "request_validation_failed",
+            path=request.url.path,
+            error_count=len(sanitized_errors),
         )
         return JSONResponse(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             content=_error_payload(
                 code="validation_error",
                 message="Request validation failed.",
                 request=request,
-                details=exc.errors(),
+                details=sanitized_errors,
             ),
         )
 

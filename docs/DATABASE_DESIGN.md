@@ -1,13 +1,17 @@
 # Database & Storage Design
 
-## 1. Current State (Prompt 1)
+## 1. Current State (Prompt 2)
 
-The persistence foundation is configured with Alembic async migrations, and includes the initial public contact enquiry table required for the website's Contact Us workflow:
+The persistence foundation is configured with Alembic async migrations across two chained revisions:
 
-- **`ContactMessage` (`apps/api/app/models/contact_message.py`)**: Stores validated public enquiries (`full_name`, `work_email`, `company`, `enquiry_type`, `subject`, `message`, `submission_fingerprint`, `delivery_status`, `client_ip_hash`, plus `created_at`/`updated_at`).
-- **Initial Migration (`apps/api/alembic/versions/0001_create_contact_messages.py`)**: Creates the `contact_messages` table and indexes (`work_email`, `enquiry_type`, `submission_fingerprint`).
-
-No multi-tenant business models (organizations, users, tickets, knowledge bases) are created yet.
+- **`0001_contact_messages` (`apps/api/alembic/versions/0001_create_contact_messages.py`)**: Creates `contact_messages` for persisted public enquiries (`ContactMessage`).
+- **`0002_auth_tables` (`apps/api/alembic/versions/0002_create_auth_tables.py`)**: Creates authentication, organization bootstrap, and session security tables:
+  - `users` (`User`): Unique normalized email, Argon2id `password_hash`, `is_email_verified`, `status`, timestamps (no direct `organization_id` column).
+  - `organizations` (`Organization`): Workspace name, unique `slug`, creator FK.
+  - `organization_memberships` (`OrganizationMembership`): Links users and organizations (`role="owner"` bootstrap, extensible for future RBAC & multi-org memberships).
+  - `auth_sessions` (`AuthSession`): Server-side sessions storing SHA-256 `refresh_token_hash`, `token_generation`, device/User-Agent metadata, masked IP prefix, expiration, and revocation state.
+  - `email_verification_tokens` (`EmailVerificationToken`) & `password_reset_tokens` (`PasswordResetToken`): Single-use SHA-256 token hashes with expiry and consumption/revocation timestamps.
+  - `auth_audit_events` (`AuthenticationAuditEvent`): Immutable security audit log.
 
 Implemented persistence components (`apps/api/app/db/`):
 

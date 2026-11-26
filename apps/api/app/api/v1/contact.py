@@ -40,6 +40,7 @@ async def create_contact_enquiry(
         key=rate_key,
         max_requests=settings.CONTACT_RATE_LIMIT_MAX_REQUESTS,
         window_seconds=settings.CONTACT_RATE_LIMIT_WINDOW_SECONDS,
+        allow_memory_fallback=settings.allow_rate_limit_memory_fallback,
     )
 
     service = ContactService(session=db, settings=settings)
