@@ -1,0 +1,1 @@
+"""SupportGPT backend application package."""

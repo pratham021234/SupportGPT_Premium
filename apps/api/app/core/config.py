@@ -1,0 +1,151 @@
+"""Validated environment configuration for the SupportGPT backend."""
+
+from __future__ import annotations
+
+import json
+from functools import lru_cache
+from pathlib import Path
+from typing import Any, Literal
+
+from pydantic import Field, SecretStr, field_validator, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_ROOT_ENV_PATH = Path(__file__).resolve().parents[4] / ".env"
+
+EnvironmentName = Literal["development", "test", "staging", "production"]
+SameSitePolicy = Literal["lax", "strict", "none"]
+
+_INSECURE_SECRET_MARKERS = (
+    "dev-only",
+    "change-me",
+    "changeme",
+    "insecure",
+    "example",
+    "placeholder",
+)
+
+
+def _parse_string_list(value: Any) -> list[str]:
+    """Parse JSON arrays or comma-separated environment list values."""
+    if value is None or value == "":
+        return []
+    if isinstance(value, list):
+        return [str(item).strip() for item in value if str(item).strip()]
+    if isinstance(value, str):
+        raw = value.strip()
+        if raw.startswith("["):
+            parsed = json.loads(raw)
+            if not isinstance(parsed, list):
+                raise ValueError("Expected a JSON list for list setting.")
+            return [str(item).strip() for item in parsed if str(item).strip()]
+        return [item.strip() for item in raw.split(",") if item.strip()]
+    raise ValueError(f"Unsupported list format: {type(value).__name__}")
+
+
+class Settings(BaseSettings):
+    """Strongly-typed application settings validated at startup."""
+
+    model_config = SettingsConfigDict(
+        env_file=(".env", str(_ROOT_ENV_PATH)),
+        env_file_encoding="utf-8",
+        extra="ignore",
+        case_sensitive=False,
+    )
+
+    # Application
+    APP_NAME: str = "SupportGPT"
+    APP_VERSION: str = "0.1.0"
+    ENVIRONMENT: EnvironmentName = "development"
+    DEBUG: bool = False
+    LOG_LEVEL: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
+    LOG_JSON: bool = False
+
+    # HTTP / API
+    API_HOST: str = "0.0.0.0"
+    API_PORT: int = Field(default=8000, ge=1, le=65535)
+    API_V1_PREFIX: str = "/api/v1"
+    CORS_ORIGINS: list[str] = Field(
+        default_factory=lambda: ["http://localhost:3000", "http://127.0.0.1:3000"]
+    )
+    TRUSTED_HOSTS: list[str] = Field(default_factory=lambda: ["localhost", "127.0.0.1"])
+
+    # Security baseline
+    SECRET_KEY: SecretStr = SecretStr("dev-only-insecure-secret-key-change-before-staging")
+    SESSION_COOKIE_NAME: str = "supportgpt_session"
+    SESSION_COOKIE_HTTPONLY: bool = True
+    SESSION_COOKIE_SECURE: bool = False
+    SESSION_COOKIE_SAMESITE: SameSitePolicy = "lax"
+
+    # PostgreSQL
+    DATABASE_URL: str = (
+        "postgresql+asyncpg://supportgpt:supportgpt_dev_password@localhost:5432/supportgpt"
+    )
+    DATABASE_URL_SYNC: str = (
+        "postgresql+psycopg://supportgpt:supportgpt_dev_password@localhost:5432/supportgpt"
+    )
+    DATABASE_POOL_SIZE: int = Field(default=10, ge=1, le=100)
+    DATABASE_MAX_OVERFLOW: int = Field(default=20, ge=0, le=100)
+    HEALTHCHECK_TIMEOUT_SECONDS: float = Field(default=1.5, gt=0.1, le=10.0)
+
+    # Redis & Celery
+    REDIS_URL: str = "redis://localhost:6379/0"
+    CELERY_BROKER_URL: str = "redis://localhost:6379/1"
+    CELERY_RESULT_BACKEND: str = "redis://localhost:6379/2"
+
+    # Qdrant
+    QDRANT_URL: str = "http://localhost:6333"
+    QDRANT_API_KEY: SecretStr | None = None
+    QDRANT_COLLECTION_PREFIX: str = "supportgpt"
+
+    # AI Integration Boundaries (configured lazily; never called during startup)
+    AI_DEFAULT_PROVIDER: str = "gemini"
+    AI_FALLBACK_PROVIDERS: list[str] = Field(default_factory=lambda: ["gemini"])
+    AI_REQUEST_TIMEOUT_SECONDS: float = Field(default=30.0, gt=1.0, le=300.0)
+    GEMINI_API_KEY: SecretStr | None = None
+    OPENAI_API_KEY: SecretStr | None = None
+    ANTHROPIC_API_KEY: SecretStr | None = None
+
+    @field_validator("CORS_ORIGINS", "TRUSTED_HOSTS", "AI_FALLBACK_PROVIDERS", mode="before")
+    @classmethod
+    def _validate_list_settings(cls, value: Any) -> list[str]:
+        return _parse_string_list(value)
+
+    @field_validator("API_V1_PREFIX")
+    @classmethod
+    def _validate_api_prefix(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized.startswith("/"):
+            raise ValueError("API_V1_PREFIX must start with '/'.")
+        return normalized.rstrip("/") or "/api/v1"
+
+    @model_validator(mode="after")
+    def _enforce_environment_security(self) -> Settings:
+        if self.ENVIRONMENT in ("staging", "production"):
+            secret_val = self.SECRET_KEY.get_secret_value()
+            if len(secret_val) < 32 or any(
+                marker in secret_val.lower() for marker in _INSECURE_SECRET_MARKERS
+            ):
+                raise ValueError(
+                    "SECRET_KEY must be a strong, non-placeholder secret (>=32 chars) "
+                    f"in {self.ENVIRONMENT}."
+                )
+            if "*" in self.CORS_ORIGINS:
+                raise ValueError(
+                    f"Wildcard '*' in CORS_ORIGINS is forbidden in {self.ENVIRONMENT}."
+                )
+            if self.ENVIRONMENT == "production":
+                if self.DEBUG:
+                    raise ValueError("DEBUG must be false in production.")
+                if not self.SESSION_COOKIE_SECURE:
+                    raise ValueError("SESSION_COOKIE_SECURE must be true in production.")
+        return self
+
+    @property
+    def is_production(self) -> bool:
+        return self.ENVIRONMENT == "production"
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    """Return cached validated Settings instance."""
+    return Settings()

@@ -1,0 +1,79 @@
+# SupportGPT Architecture
+
+This document describes the technical architecture established during Prompt 0 and how future product domains integrate cleanly without rewriting the foundation.
+
+## 1. High-Level Separation of Responsibilities
+
+```text
+                ┌──────────────────────────────┐
+                │   Nginx (Optional Prod Edge) │
+                └──────────────┬───────────────┘
+                 ┌─────────────┴─────────────┐
+                 ▼                           ▼
+   ┌──────────────────────────┐  ┌──────────────────────────┐
+   │  apps/web (Next.js App)  │  │  apps/api (FastAPI API)  │
+   │  - App Router / React    │  │  - /health, /api/v1/*    │
+   │  - Tailwind CSS v4       │  │  - Pydantic v2 Settings  │
+   │  - TanStack Query        │  │  - Services & Schemas    │
+   │  - Theme & Motion layer  │  │  - Security & Logging    │
+   └──────────────────────────┘  └───────┬──────┬──────┬────┘
+                                         │      │      │
+                     ┌───────────────────┘      │      └──────────────────┐
+                     ▼                          ▼                         ▼
+             ┌──────────────┐          ┌─────────────────┐       ┌────────────────┐
+             │  PostgreSQL  │          │  Redis + Celery │       │     Qdrant     │
+             │  (SQLAlchemy │          │  (Cache, Broker,│       │ (Vector Search │
+             │   + Alembic) │          │  Async Workers) │       │   Boundary)    │
+             └──────────────┘          └─────────────────┘       └────────────────┘
+```
+
+### Frontend (`apps/web`)
+
+- **Framework**: Next.js App Router with React and strict TypeScript (`strict: true`, `noUncheckedIndexedAccess: true`).
+- **Styling & Design System Readiness**: Tailwind CSS v4 (`@tailwindcss/postcss`) layered over neutral semantic CSS custom properties (`src/styles/tokens.css`) and light/dark theme switching via `next-themes`. Brand identity, marketing layouts, and feature UI modules are intentionally deferred to subsequent phases.
+- **State & Validation Boundaries**:
+  - `src/lib/env.ts`: Zod-validated public environment configuration.
+  - `src/lib/api-client.ts`: Typed HTTP fetch wrapper configured with `credentials: "include"` and normalized `ApiErrorEnvelope` parsing.
+  - `src/providers/`: Centralized `ThemeProvider`, `QueryProvider` (TanStack Query), and `MotionConfig` (`reducedMotion="user"`).
+- **Resilience**: Root `error.tsx`, `global-error.tsx`, and `not-found.tsx` boundaries.
+
+### Backend (`apps/api`)
+
+Organized by technical responsibility and ready for domain modules:
+
+- `app/core/`: Startup environment validation (`config.py`), structured logging with recursive secret redaction (`logging.py`), centralized error handling (`exceptions.py`), and security baseline contracts (`security.py`).
+- `app/db/`: Async SQLAlchemy 2.x `DeclarativeBase`, naming conventions, `TimestampMixin`, `TenantScopedMixin`, async engine/session lifecycle (`session.py`), and async Redis connection lifecycle (`redis.py`).
+- `app/models/`: SQLAlchemy model registry imported by Alembic (`alembic/env.py`). No product tables are created yet.
+- `app/schemas/`: Pydantic v2 request/response schemas (`health.py`).
+- `app/services/`: Application service layer (`health_service.py`) keeping business/orchestration logic decoupled from FastAPI route handlers.
+- `app/api/`: Versioned routing under `/api/v1` (`v1/router.py`, `v1/health.py`) alongside root liveness (`GET /health`).
+- `app/integrations/`: Vendor-neutral AI provider protocols (`ai/base.py`, `ai/registry.py`) and tenant-isolated vector retrieval contracts (`vector/base.py`, `vector/qdrant.py`).
+- `app/workers/`: Celery app configuration (`celery_app.py`) with dedicated queues (`default`, `rag`, `evals`) and diagnostic `system.ping` task (`tasks/system.py`).
+
+## 2. AI & Retrieval Integration Boundaries
+
+No live LLM or embedding calls are made during Prompt 0. Instead, `app/integrations/ai/base.py` defines runtime-checkable protocols so future orchestration (e.g., LangGraph workflows and Gemini via `google-genai`) remains decoupled from HTTP routes and database logic:
+
+- `LLMProvider` (`generate`)
+- `EmbeddingProvider` (`embed_texts`)
+- `RerankerProvider` (`rerank`)
+- `ResponseVerifier` (`verify`)
+- `QualityEvaluator` (`evaluate`)
+- `FallbackPolicy` & `AIProviderRegistry`: Inspects configured keys without hardcoding model assumptions or executing outbound calls.
+
+Vector retrieval (`app/integrations/vector/base.py`) requires an explicit `organization_id: UUID` on every `upsert`, `search`, and `delete_by_organization` method to enforce strict tenant partitioning at the retrieval boundary.
+
+## 3. Multi-Tenant Architecture Strategy (Prepared, Not Yet Implemented)
+
+1. **Backend Authorization Source of Truth**: `app/core/security.py` defines `TenantContext` (`organization_id`, `actor_id`, `roles`, `permissions`). Future authentication middleware will populate this exclusively from verified sessions/tokens—never from client-supplied tenant IDs.
+2. **Database Tenant Boundary**: `TenantScopedMixin` (`app/db/base.py`) standardizes an indexed `organization_id` UUID column on tenant-owned tables.
+3. **Vector Store Partitioning**: All vector contracts require `organization_id` filtering so RAG queries cannot leak cross-tenant context.
+
+## 4. Planned Codebase Evolution
+
+Future prompts will introduce modules incrementally onto this foundation:
+
+- **Website & Design System**: Brand typography, visual identity, and marketing pages under `apps/web/src/app/(marketing)/` and `apps/web/src/styles/`.
+- **Identity, Multi-Tenancy & RBAC**: `organizations`, `users`, `memberships`, `roles`, `permissions`, session/JWT auth, and `TenantContext` FastAPI dependencies.
+- **Support Core & Knowledge**: Tickets, conversations, customers, ingestion pipelines (Celery `rag` queue), Qdrant indexing, and LangGraph agent workflows.
+- **Guardrails, Approvals, Evals & Governance**: Human handoff, tool approval workflows, response verification, audit logs, billing, and Super Admin console.

@@ -1,0 +1,42 @@
+# API Conventions
+
+## 1. Versioning & Routing
+
+- **Root Liveness**: `GET /health`
+  - Unversioned process liveness check for load balancers and container orchestrators.
+  - Returns HTTP `200` with service metadata (`status`, `service`, `version`, `environment`).
+- **Versioned API Prefix**: `/api/v1` (configurable via `API_V1_PREFIX`)
+  - All product and diagnostic APIs live under `/api/v1`.
+  - Current implemented v1 endpoint: `GET /api/v1/health` (readiness probe checking PostgreSQL, Redis, and Qdrant; passes `?strict=true` to return HTTP `503` when degraded).
+
+## 2. Standard Error Envelope
+
+All error responses—including custom `AppError` exceptions, Pydantic/FastAPI `RequestValidationError` (`422`), HTTP exceptions, and unhandled `500` errors—return a consistent JSON envelope (`apps/api/app/core/exceptions.py`):
+
+```json
+{
+  "error": {
+    "code": "validation_error",
+    "message": "Request validation failed.",
+    "request_id": "2c2b3c2d-9f4e-4b3a-a1c8-6d7f5e1e4b8a",
+    "details": []
+  }
+}
+```
+
+- In `production`, unhandled `500` responses never include exception messages or stack traces (`details` is omitted).
+- Every HTTP response includes an `X-Request-ID` header (accepting safe caller-supplied IDs matching `^[A-Za-z0-9_.\-]{1,128}$` or generating a UUIDv4) correlated with structured server logs.
+
+## 3. CORS & Documentation Policy
+
+- CORS origins are explicitly configured through `CORS_ORIGINS` (JSON array or comma-separated string). Wildcard `"*"` is rejected in `staging` and `production`.
+- OpenAPI schema (`/api/v1/openapi.json`), Swagger UI (`/docs`), and ReDoc (`/redoc`) are enabled in `development`/`test`/`staging` and automatically disabled when `ENVIRONMENT=production`.
+
+## 4. Conventions for Future Endpoints
+
+When business modules are added in subsequent phases:
+
+- Route handlers stay thin: validate input schemas, resolve backend-verified `TenantContext` & RBAC permissions, and delegate to `app/services/`.
+- Use Pydantic v2 schemas with explicit response models (`response_model=...`).
+- Use cursor or structured offset pagination envelopes (`items`, `total`, `next_cursor`) consistently across list endpoints.
+- Never accept `organization_id` as an unverified authorization override from request headers or payloads.

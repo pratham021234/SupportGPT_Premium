@@ -1,0 +1,148 @@
+"""Centralized application exceptions and safe HTTP error responses."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import FastAPI, Request, status
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from app.core.config import Settings
+from app.core.logging import get_logger
+
+logger = get_logger(__name__)
+
+
+class AppError(Exception):
+    """Base domain/application error with stable API error metadata."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str = "application_error",
+        status_code: int = status.HTTP_400_BAD_REQUEST,
+        details: Any = None,
+    ) -> None:
+        super().__init__(message)
+        self.message = message
+        self.code = code
+        self.status_code = status_code
+        self.details = details
+
+
+class ConfigurationError(AppError):
+    """Raised when required application configuration is invalid or missing."""
+
+    def __init__(self, message: str = "Invalid application configuration.") -> None:
+        super().__init__(
+            message,
+            code="configuration_error",
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        )
+
+
+class DependencyUnavailableError(AppError):
+    """Raised when an external infrastructure or provider dependency fails."""
+
+    def __init__(self, message: str = "A required service dependency is unavailable.") -> None:
+        super().__init__(
+            message,
+            code="dependency_unavailable",
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
+
+
+class AuthorizationError(AppError):
+    """Raised when backend RBAC/tenant authorization denies access."""
+
+    def __init__(self, message: str = "Permission denied.") -> None:
+        super().__init__(
+            message,
+            code="forbidden",
+            status_code=status.HTTP_403_FORBIDDEN,
+        )
+
+
+def _error_payload(
+    *,
+    code: str,
+    message: str,
+    request: Request,
+    details: Any = None,
+) -> dict[str, Any]:
+    request_id = getattr(request.state, "request_id", None)
+    error_body: dict[str, Any] = {
+        "code": code,
+        "message": message,
+        "request_id": request_id,
+    }
+    if details is not None:
+        error_body["details"] = details
+    return {"error": error_body}
+
+
+def register_exception_handlers(app: FastAPI, settings: Settings) -> None:
+    """Attach centralized exception handlers that never leak traces in production."""
+
+    @app.exception_handler(AppError)
+    async def handle_app_error(request: Request, exc: AppError) -> JSONResponse:
+        logger.warning(
+            "application_error",
+            code=exc.code,
+            status_code=exc.status_code,
+            path=request.url.path,
+        )
+        return JSONResponse(
+            status_code=exc.status_code,
+            content=_error_payload(
+                code=exc.code,
+                message=exc.message,
+                request=request,
+                details=exc.details,
+            ),
+        )
+
+    @app.exception_handler(RequestValidationError)
+    async def handle_validation_error(
+        request: Request, exc: RequestValidationError
+    ) -> JSONResponse:
+        logger.info(
+            "request_validation_failed", path=request.url.path, error_count=len(exc.errors())
+        )
+        return JSONResponse(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            content=_error_payload(
+                code="validation_error",
+                message="Request validation failed.",
+                request=request,
+                details=exc.errors(),
+            ),
+        )
+
+    @app.exception_handler(StarletteHTTPException)
+    async def handle_http_exception(request: Request, exc: StarletteHTTPException) -> JSONResponse:
+        return JSONResponse(
+            status_code=exc.status_code,
+            content=_error_payload(
+                code="http_error",
+                message=str(exc.detail) if exc.detail else "HTTP request failed.",
+                request=request,
+            ),
+        )
+
+    @app.exception_handler(Exception)
+    async def handle_unexpected_error(request: Request, exc: Exception) -> JSONResponse:
+        logger.exception("unhandled_exception", path=request.url.path, exc_info=exc)
+        details = str(exc) if (settings.DEBUG and not settings.is_production) else None
+        return JSONResponse(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            content=_error_payload(
+                code="internal_server_error",
+                message="An unexpected internal error occurred.",
+                request=request,
+                details=details,
+            ),
+        )

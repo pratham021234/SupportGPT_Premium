@@ -1,0 +1,4 @@
+packages:
+  - "apps/web"
+minimumReleaseAgeExclude:
+  - lucide-react@1.81.0

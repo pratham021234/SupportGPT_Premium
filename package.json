@@ -1,0 +1,28 @@
+{
+  "name": "supportgpt-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "SupportGPT — Enterprise multi-tenant AI customer support platform",
+  "packageManager": "pnpm@11.20.0",
+  "engines": {
+    "node": ">=22.0.0",
+    "pnpm": ">=10.0.0"
+  },
+  "scripts": {
+    "env:check": "node infrastructure/scripts/check-env.mjs",
+    "dev:web": "pnpm --filter @supportgpt/web dev",
+    "build:web": "pnpm --filter @supportgpt/web build",
+    "lint:web": "pnpm --filter @supportgpt/web lint",
+    "typecheck:web": "pnpm --filter @supportgpt/web typecheck",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "infra:up": "docker compose up -d",
+    "infra:down": "docker compose down",
+    "infra:ps": "docker compose ps",
+    "infra:logs": "docker compose logs -f"
+  },
+  "devDependencies": {
+    "prettier": "3.10.1",
+    "prettier-plugin-tailwindcss": "0.8.1"
+  }
+}

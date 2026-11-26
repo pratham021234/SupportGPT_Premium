@@ -1,0 +1,74 @@
+/*
+ * SupportGPT — Foundational Design System Tokens
+ * -----------------------------------------------------------------------------
+ * Neutral, theme-aware CSS custom properties establishing the architectural
+ * token layer. Brand typography, accent systems, and visual identity will be
+ * authored on top of these semantic slots during Prompt 1.
+ */
+
+:root {
+  color-scheme: light;
+
+  /* Surfaces */
+  --bg-canvas: #fafafa;
+  --bg-surface: #ffffff;
+  --bg-elevated: #f4f4f5;
+  --bg-muted: #f4f4f5;
+
+  /* Typography */
+  --text-primary: #09090b;
+  --text-secondary: #52525b;
+  --text-muted: #71717a;
+
+  /* Borders */
+  --border-subtle: #e4e4e7;
+  --border-strong: #d4d4d8;
+
+  /* Neutral accent slot (to be specialized in design phase) */
+  --accent-primary: #18181b;
+  --accent-primary-foreground: #fafafa;
+  --ring-focus: #18181b;
+
+  /* Semantic status */
+  --status-ok: #15803d;
+  --status-warn: #b45309;
+  --status-error: #b91c1c;
+
+  /* Geometry & motion primitives */
+  --radius-sm: 0.375rem;
+  --radius-md: 0.5rem;
+  --radius-lg: 0.75rem;
+  --radius-xl: 1rem;
+  --ease-standard: cubic-bezier(0.22, 1, 0.36, 1);
+  --duration-fast: 150ms;
+  --duration-base: 240ms;
+}
+
+.dark {
+  color-scheme: dark;
+
+  /* Surfaces */
+  --bg-canvas: #09090b;
+  --bg-surface: #111114;
+  --bg-elevated: #18181b;
+  --bg-muted: #18181b;
+
+  /* Typography */
+  --text-primary: #fafafa;
+  --text-secondary: #a1a1aa;
+  --text-muted: #71717a;
+
+  /* Borders */
+  --border-subtle: #27272a;
+  --border-strong: #3f3f46;
+
+  /* Neutral accent slot */
+  --accent-primary: #fafafa;
+  --accent-primary-foreground: #09090b;
+  --ring-focus: #e4e4e7;
+
+  /* Semantic status */
+  --status-ok: #4ade80;
+  --status-warn: #fbbf24;
+  --status-error: #f87171;
+}
