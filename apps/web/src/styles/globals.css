@@ -5,22 +5,37 @@
 
 @theme inline {
   --font-sans: var(--font-sans-loaded), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-display-loaded), Georgia, serif;
   --font-mono: var(--font-mono-loaded), ui-monospace, SFMono-Regular, monospace;
 
   --color-canvas: var(--bg-canvas);
   --color-surface: var(--bg-surface);
   --color-elevated: var(--bg-elevated);
   --color-muted: var(--bg-muted);
+  --color-contrast: var(--bg-contrast);
+  --color-contrast-elevated: var(--bg-contrast-elevated);
 
   --color-ink: var(--text-primary);
   --color-ink-secondary: var(--text-secondary);
   --color-ink-muted: var(--text-muted);
+  --color-on-contrast: var(--text-on-contrast);
+  --color-on-contrast-muted: var(--text-on-contrast-muted);
 
   --color-line: var(--border-subtle);
   --color-line-strong: var(--border-strong);
+  --color-line-contrast: var(--border-contrast);
 
   --color-accent: var(--accent-primary);
+  --color-accent-hover: var(--accent-primary-hover);
+  --color-accent-soft: var(--accent-primary-soft);
   --color-accent-foreground: var(--accent-primary-foreground);
+
+  --color-ok: var(--status-ok);
+  --color-ok-soft: var(--status-ok-soft);
+  --color-warn: var(--status-warn);
+  --color-warn-soft: var(--status-warn-soft);
+  --color-danger: var(--status-error);
+  --color-danger-soft: var(--status-error-soft);
 
   --radius-sm: var(--radius-sm);
   --radius-md: var(--radius-md);
@@ -30,6 +45,7 @@
 
 @layer base {
   html {
+    scroll-behavior: smooth;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
@@ -39,6 +55,7 @@
     background-color: var(--bg-canvas);
     color: var(--text-primary);
     font-family: var(--font-sans);
+    overflow-x: hidden;
     transition:
       background-color var(--duration-base) var(--ease-standard),
       color var(--duration-base) var(--ease-standard);
@@ -47,5 +64,55 @@
   :focus-visible {
     outline: 2px solid var(--ring-focus);
     outline-offset: 2px;
+  }
+}
+
+.container-sg {
+  width: 100%;
+  max-width: 78rem;
+  margin-inline: auto;
+  padding-inline: 1.25rem;
+}
+
+@media (min-width: 640px) {
+  .container-sg {
+    padding-inline: 2rem;
+  }
+}
+
+.shadow-sg-xs {
+  box-shadow: var(--shadow-xs);
+}
+
+.shadow-sg-sm {
+  box-shadow: var(--shadow-sm);
+}
+
+.shadow-sg-card {
+  box-shadow: var(--shadow-card);
+}
+
+.shadow-sg-frame {
+  box-shadow: var(--shadow-frame);
+}
+
+.bg-editorial-grid {
+  background-image:
+    linear-gradient(
+      to right,
+      color-mix(in oklab, var(--border-subtle) 55%, transparent) 1px,
+      transparent 1px
+    ),
+    linear-gradient(
+      to bottom,
+      color-mix(in oklab, var(--border-subtle) 55%, transparent) 1px,
+      transparent 1px
+    );
+  background-size: 48px 48px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
   }
 }

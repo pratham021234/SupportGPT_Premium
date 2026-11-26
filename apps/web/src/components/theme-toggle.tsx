@@ -1,52 +1,46 @@
 "use client";
 
-import { Monitor, Moon, Sun } from "lucide-react";
+import { Moon, Sun } from "lucide-react";
 import { useTheme } from "next-themes";
 import { useSyncExternalStore } from "react";
 import { cn } from "@/lib/cn";
 
-const THEME_OPTIONS = [
-  { value: "light", label: "Light", icon: Sun },
-  { value: "dark", label: "Dark", icon: Moon },
-  { value: "system", label: "System", icon: Monitor },
-] as const;
-
 const emptySubscribe = () => () => {};
 
-export function ThemeToggle() {
-  const { theme, setTheme } = useTheme();
+interface ThemeToggleProps {
+  compact?: boolean;
+  className?: string;
+}
+
+export function ThemeToggle({ compact = false, className }: ThemeToggleProps) {
+  const { resolvedTheme, setTheme } = useTheme();
   const mounted = useSyncExternalStore(
     emptySubscribe,
     () => true,
     () => false,
   );
 
+  const isDark = mounted && resolvedTheme === "dark";
+  const nextTheme = isDark ? "light" : "dark";
+
   return (
-    <div
-      role="group"
-      aria-label="Color theme"
-      className="inline-flex items-center gap-1 rounded-lg border border-line bg-surface p-1"
+    <button
+      type="button"
+      onClick={() => setTheme(nextTheme)}
+      aria-label={mounted ? `Switch to ${nextTheme} theme` : "Toggle color theme"}
+      title={mounted ? `Switch to ${nextTheme} theme` : "Toggle color theme"}
+      className={cn(
+        "inline-flex h-9 items-center justify-center gap-2 rounded-lg border border-line bg-surface text-ink-secondary transition-colors hover:bg-elevated hover:text-ink",
+        compact ? "w-9" : "px-3 text-xs font-medium",
+        className,
+      )}
     >
-      {THEME_OPTIONS.map(({ value, label, icon: Icon }) => {
-        const isActive = mounted && theme === value;
-        return (
-          <button
-            key={value}
-            type="button"
-            onClick={() => setTheme(value)}
-            aria-pressed={isActive}
-            className={cn(
-              "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
-              isActive
-                ? "bg-accent text-accent-foreground"
-                : "text-ink-secondary hover:bg-muted hover:text-ink",
-            )}
-          >
-            <Icon className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{label}</span>
-          </button>
-        );
-      })}
-    </div>
+      {isDark ? (
+        <Sun className="h-4 w-4" aria-hidden="true" />
+      ) : (
+        <Moon className="h-4 w-4" aria-hidden="true" />
+      )}
+      {!compact && <span>{mounted ? (isDark ? "Light" : "Dark") : "Theme"}</span>}
+    </button>
   );
 }

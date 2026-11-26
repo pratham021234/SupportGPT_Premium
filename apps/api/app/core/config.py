@@ -105,6 +105,17 @@ class Settings(BaseSettings):
     OPENAI_API_KEY: SecretStr | None = None
     ANTHROPIC_API_KEY: SecretStr | None = None
 
+    # Contact & Optional Outbound Notification
+    CONTACT_NOTIFICATION_EMAIL: str | None = None
+    SMTP_HOST: str | None = None
+    SMTP_PORT: int = Field(default=587, ge=1, le=65535)
+    SMTP_USER: str | None = None
+    SMTP_PASSWORD: SecretStr | None = None
+    SMTP_USE_TLS: bool = True
+    CONTACT_RATE_LIMIT_MAX_REQUESTS: int = Field(default=5, ge=1, le=100)
+    CONTACT_RATE_LIMIT_WINDOW_SECONDS: int = Field(default=600, ge=10, le=86400)
+    CONTACT_DUPLICATE_WINDOW_SECONDS: int = Field(default=600, ge=10, le=86400)
+
     @field_validator("CORS_ORIGINS", "TRUSTED_HOSTS", "AI_FALLBACK_PROVIDERS", mode="before")
     @classmethod
     def _validate_list_settings(cls, value: Any) -> list[str]:
@@ -143,6 +154,15 @@ class Settings(BaseSettings):
     @property
     def is_production(self) -> bool:
         return self.ENVIRONMENT == "production"
+
+    @property
+    def is_contact_email_configured(self) -> bool:
+        return bool(
+            self.SMTP_HOST
+            and self.SMTP_HOST.strip()
+            and self.CONTACT_NOTIFICATION_EMAIL
+            and self.CONTACT_NOTIFICATION_EMAIL.strip()
+        )
 
 
 @lru_cache(maxsize=1)

@@ -1,74 +1,103 @@
 /*
- * SupportGPT — Foundational Design System Tokens
+ * SupportGPT — Enterprise Visual Design System Tokens
  * -----------------------------------------------------------------------------
- * Neutral, theme-aware CSS custom properties establishing the architectural
- * token layer. Brand typography, accent systems, and visual identity will be
- * authored on top of these semantic slots during Prompt 1.
+ * Editorial warm-alabaster light surfaces paired with deep obsidian contrast,
+ * signal cobalt brand actions, and verified-emerald grounding cues.
  */
 
 :root {
   color-scheme: light;
 
   /* Surfaces */
-  --bg-canvas: #fafafa;
+  --bg-canvas: #faf9f6;
   --bg-surface: #ffffff;
-  --bg-elevated: #f4f4f5;
-  --bg-muted: #f4f4f5;
+  --bg-elevated: #f3f1ec;
+  --bg-muted: #edeae2;
+  --bg-contrast: #0f1622;
+  --bg-contrast-elevated: #172133;
 
   /* Typography */
-  --text-primary: #09090b;
-  --text-secondary: #52525b;
-  --text-muted: #71717a;
+  --text-primary: #111827;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+  --text-on-contrast: #f8fafc;
+  --text-on-contrast-muted: #94a3b8;
 
   /* Borders */
-  --border-subtle: #e4e4e7;
-  --border-strong: #d4d4d8;
+  --border-subtle: #e5e1d8;
+  --border-strong: #cfc9bc;
+  --border-contrast: #243247;
 
-  /* Neutral accent slot (to be specialized in design phase) */
-  --accent-primary: #18181b;
-  --accent-primary-foreground: #fafafa;
-  --ring-focus: #18181b;
+  /* Brand & Semantic Accents */
+  --accent-primary: #1d4ed8;
+  --accent-primary-hover: #1e40af;
+  --accent-primary-soft: #eff6ff;
+  --accent-primary-foreground: #ffffff;
+  --ring-focus: #1d4ed8;
 
-  /* Semantic status */
-  --status-ok: #15803d;
+  --status-ok: #0f766e;
+  --status-ok-soft: #f0fdfa;
   --status-warn: #b45309;
+  --status-warn-soft: #fffbeb;
   --status-error: #b91c1c;
+  --status-error-soft: #fef2f2;
 
-  /* Geometry & motion primitives */
+  /* Shadows */
+  --shadow-xs: 0 1px 2px 0 rgb(15 22 34 / 0.04);
+  --shadow-sm: 0 2px 6px -1px rgb(15 22 34 / 0.06), 0 1px 2px -1px rgb(15 22 34 / 0.04);
+  --shadow-card: 0 12px 32px -12px rgb(15 22 34 / 0.08), 0 1px 3px 0 rgb(15 22 34 / 0.04);
+  --shadow-frame: 0 24px 64px -20px rgb(15 22 34 / 0.16), 0 4px 16px -4px rgb(15 22 34 / 0.06);
+
+  /* Geometry & Motion */
   --radius-sm: 0.375rem;
-  --radius-md: 0.5rem;
-  --radius-lg: 0.75rem;
-  --radius-xl: 1rem;
+  --radius-md: 0.625rem;
+  --radius-lg: 0.875rem;
+  --radius-xl: 1.25rem;
   --ease-standard: cubic-bezier(0.22, 1, 0.36, 1);
-  --duration-fast: 150ms;
-  --duration-base: 240ms;
+  --duration-fast: 160ms;
+  --duration-base: 260ms;
 }
 
 .dark {
   color-scheme: dark;
 
   /* Surfaces */
-  --bg-canvas: #09090b;
-  --bg-surface: #111114;
-  --bg-elevated: #18181b;
-  --bg-muted: #18181b;
+  --bg-canvas: #0a0d12;
+  --bg-surface: #11161f;
+  --bg-elevated: #171e2b;
+  --bg-muted: #1e2636;
+  --bg-contrast: #06080b;
+  --bg-contrast-elevated: #0f1520;
 
   /* Typography */
-  --text-primary: #fafafa;
-  --text-secondary: #a1a1aa;
-  --text-muted: #71717a;
+  --text-primary: #f3f5f8;
+  --text-secondary: #a8b3c4;
+  --text-muted: #7c899e;
+  --text-on-contrast: #f8fafc;
+  --text-on-contrast-muted: #94a3b8;
 
   /* Borders */
-  --border-subtle: #27272a;
-  --border-strong: #3f3f46;
+  --border-subtle: #202938;
+  --border-strong: #2f3b50;
+  --border-contrast: #1e293b;
 
-  /* Neutral accent slot */
-  --accent-primary: #fafafa;
-  --accent-primary-foreground: #09090b;
-  --ring-focus: #e4e4e7;
+  /* Brand & Semantic Accents */
+  --accent-primary: #3b82f6;
+  --accent-primary-hover: #60a5fa;
+  --accent-primary-soft: rgb(59 130 246 / 0.14);
+  --accent-primary-foreground: #07111f;
+  --ring-focus: #60a5fa;
 
-  /* Semantic status */
-  --status-ok: #4ade80;
+  --status-ok: #2dd4bf;
+  --status-ok-soft: rgb(45 212 191 / 0.12);
   --status-warn: #fbbf24;
+  --status-warn-soft: rgb(251 191 36 / 0.12);
   --status-error: #f87171;
+  --status-error-soft: rgb(248 113 113 / 0.12);
+
+  /* Shadows */
+  --shadow-xs: 0 1px 2px 0 rgb(0 0 0 / 0.25);
+  --shadow-sm: 0 4px 12px -2px rgb(0 0 0 / 0.35);
+  --shadow-card: 0 18px 38px -14px rgb(0 0 0 / 0.55);
+  --shadow-frame: 0 28px 70px -20px rgb(0 0 0 / 0.72);
 }

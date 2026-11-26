@@ -2,8 +2,8 @@
 
 **SupportGPT** is an enterprise-grade, multi-tenant AI customer support SaaS platform.
 
-> **Current Stage — Prompt 0 (Technical Foundation)**
-> This repository contains the verified technical foundation (Next.js frontend shell, FastAPI backend core, SQLAlchemy/Alembic database layer, Docker Compose infrastructure, CI workflows, and architecture documentation). Marketing pages, authentication screens, dashboards, and AI product modules will be built incrementally on top of this foundation.
+> **Current Stage — Prompt 1 (Technical Foundation + Public Website)**
+> This repository contains the verified technical foundation, the complete public-facing SupportGPT website (`/`, `/about`, `/features`, `/solutions`, `/how-it-works`, `/pricing`, `/contact`, `/faq`), and the persisted `POST /api/v1/contact` backend enquiry flow (`contact_messages` table + Alembic migration `0001_contact_messages`). Authenticated dashboards, RBAC, ticketing, and live AI workflows will be built incrementally on top of this foundation.
 
 ---
 
@@ -48,22 +48,24 @@ SupportGPT_Premium/
 │   ├── web/                        # Next.js App Router frontend
 │   │   ├── public/
 │   │   └── src/
-│   │       ├── app/                # Root layout, minimal verification page, error & 404 boundaries
-│   │       ├── components/         # Active foundational UI components (ThemeToggle)
-│   │       ├── lib/                # Env validation (Zod), cn helper, typed API fetch client
+│   │       ├── app/                # 8 public pages, access notice, sitemap/robots, error & 404
+│   │       ├── components/         # Brand, layout, marketing showcase, motion & UI primitives
+│   │       ├── data/               # Structured marketing feature & solution definitions
+│   │       ├── lib/                # Env validation (Zod), cn helper, navigation, API client
 │   │       ├── providers/          # ThemeProvider, QueryProvider, MotionConfig
-│   │       ├── styles/             # Neutral light/dark tokens.css and Tailwind v4 globals.css
-│   │       └── types/              # Shared API health & error envelope types
+│   │       ├── styles/             # Enterprise light/dark tokens.css & Tailwind v4 globals.css
+│   │       └── types/              # Shared API health, contact & error envelope types
 │   └── api/                        # FastAPI backend, Alembic, Celery workers & tests
 │       ├── alembic/                # Async Alembic migration configuration & revisions
 │       ├── app/
-│       │   ├── api/                # Root + /api/v1 routers (health endpoints)
-│       │   ├── core/               # Settings validation, logging redaction, security, exceptions
+│       │   ├── api/                # Root + /api/v1 routers (health, contact)
+│       │   ├── core/               # Settings validation, logging redaction, rate limit, security
 │       │   ├── db/                 # DeclarativeBase, mixins, async Postgres & Redis lifecycle
 │       │   ├── integrations/       # AI provider protocols & Qdrant tenant-scoped boundary
-│       │   ├── models/             # Model registry for Alembic discovery
+│       │   ├── models/             # ORM models (`ContactMessage`) for Alembic discovery
+│       │   ├── repositories/       # Persistence repositories (`ContactRepository`)
 │       │   ├── schemas/            # Pydantic v2 contracts
-│       │   ├── services/           # Application service layer
+│       │   ├── services/           # Application service layer (`HealthService`, `ContactService`)
 │       │   ├── workers/            # Celery app & diagnostic system task
 │       │   └── main.py             # FastAPI app factory & middleware
 │       └── tests/                  # Environment-independent pytest + httpx test suite
@@ -178,6 +180,7 @@ From `apps/api`:
 
 - Liveness check: `GET http://localhost:8000/health`
 - Versioned readiness check: `GET http://localhost:8000/api/v1/health`
+- Contact enquiry endpoint: `POST http://localhost:8000/api/v1/contact` (persisted via Alembic migration `0001_contact_messages`; run `alembic upgrade head` inside `apps/api` once PostgreSQL is running)
 - Interactive OpenAPI docs (non-production): `http://localhost:8000/docs`
 
 ---

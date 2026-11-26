@@ -1,5 +1,10 @@
 import { env } from "@/lib/env";
-import type { ApiErrorEnvelope, LivenessResponse } from "@/types/api";
+import type {
+  ApiErrorEnvelope,
+  ContactSubmissionPayload,
+  ContactSubmissionResponse,
+  LivenessResponse,
+} from "@/types/api";
 
 export class ApiClientError extends Error {
   readonly status: number;
@@ -20,7 +25,7 @@ interface ApiFetchOptions extends RequestInit {
 }
 
 export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): Promise<T> {
-  const { timeoutMs = 5000, headers, ...init } = options;
+  const { timeoutMs = 8000, headers, ...init } = options;
   const baseUrl = env.NEXT_PUBLIC_API_BASE_URL.replace(/\/$/, "");
   const normalizedPath = path.startsWith("/") ? path : `/${path}`;
 
@@ -58,4 +63,17 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
 
 export function fetchApiLiveness(): Promise<LivenessResponse> {
   return apiFetch<LivenessResponse>("/health", { timeoutMs: 2500 });
+}
+
+export function submitContactEnquiry(
+  payload: ContactSubmissionPayload,
+): Promise<ContactSubmissionResponse> {
+  return apiFetch<ContactSubmissionResponse>("/api/v1/contact", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(payload),
+    timeoutMs: 10000,
+  });
 }

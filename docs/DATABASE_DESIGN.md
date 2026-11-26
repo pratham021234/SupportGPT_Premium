@@ -1,8 +1,13 @@
 # Database & Storage Design
 
-## 1. Current State (Prompt 0)
+## 1. Current State (Prompt 1)
 
-In accordance with strict scope boundaries, **no product tables or sample records are created in Prompt 0**. Instead, the persistence foundation is configured so future domain tables can be added cleanly via Alembic migrations.
+The persistence foundation is configured with Alembic async migrations, and includes the initial public contact enquiry table required for the website's Contact Us workflow:
+
+- **`ContactMessage` (`apps/api/app/models/contact_message.py`)**: Stores validated public enquiries (`full_name`, `work_email`, `company`, `enquiry_type`, `subject`, `message`, `submission_fingerprint`, `delivery_status`, `client_ip_hash`, plus `created_at`/`updated_at`).
+- **Initial Migration (`apps/api/alembic/versions/0001_create_contact_messages.py`)**: Creates the `contact_messages` table and indexes (`work_email`, `enquiry_type`, `submission_fingerprint`).
+
+No multi-tenant business models (organizations, users, tickets, knowledge bases) are created yet.
 
 Implemented persistence components (`apps/api/app/db/`):
 

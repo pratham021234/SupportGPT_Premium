@@ -7,7 +7,9 @@
   - Returns HTTP `200` with service metadata (`status`, `service`, `version`, `environment`).
 - **Versioned API Prefix**: `/api/v1` (configurable via `API_V1_PREFIX`)
   - All product and diagnostic APIs live under `/api/v1`.
-  - Current implemented v1 endpoint: `GET /api/v1/health` (readiness probe checking PostgreSQL, Redis, and Qdrant; passes `?strict=true` to return HTTP `503` when degraded).
+  - Implemented v1 endpoints:
+    - `GET /api/v1/health`: Readiness probe checking PostgreSQL, Redis, and Qdrant (supports `?strict=true` to return HTTP `503` when degraded).
+    - `POST /api/v1/contact`: Public contact enquiry submission endpoint (`201 Created`). Enforces Pydantic validation, honeypot spam filtering (`400`), Redis-backed / in-memory fallback rate limiting (`429` with `Retry-After`), SHA-256 duplicate-submission protection (`409`), and database persistence (`503` if database persistence is unavailable). Reports `email_delivery_configured` truthfully (`false` until SMTP and `CONTACT_NOTIFICATION_EMAIL` are configured).
 
 ## 2. Standard Error Envelope
 

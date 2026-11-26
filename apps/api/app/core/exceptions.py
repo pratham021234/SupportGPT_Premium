@@ -66,6 +66,35 @@ class AuthorizationError(AppError):
         )
 
 
+class ConflictError(AppError):
+    """Raised on duplicate or conflicting state transitions."""
+
+    def __init__(self, message: str, *, code: str = "conflict") -> None:
+        super().__init__(
+            message,
+            code=code,
+            status_code=status.HTTP_409_CONFLICT,
+        )
+
+
+class RateLimitExceededError(AppError):
+    """Raised when an endpoint request rate limit is exceeded."""
+
+    def __init__(
+        self,
+        message: str = "Too many requests. Please wait before submitting again.",
+        *,
+        retry_after_seconds: int = 60,
+    ) -> None:
+        super().__init__(
+            message,
+            code="rate_limit_exceeded",
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            details={"retry_after_seconds": retry_after_seconds},
+        )
+        self.retry_after_seconds = retry_after_seconds
+
+
 def _error_payload(
     *,
     code: str,
@@ -95,8 +124,13 @@ def register_exception_handlers(app: FastAPI, settings: Settings) -> None:
             status_code=exc.status_code,
             path=request.url.path,
         )
+        headers: dict[str, str] = {}
+        if isinstance(exc, RateLimitExceededError):
+            headers["Retry-After"] = str(exc.retry_after_seconds)
+
         return JSONResponse(
             status_code=exc.status_code,
+            headers=headers,
             content=_error_payload(
                 code=exc.code,
                 message=exc.message,
@@ -128,7 +162,7 @@ def register_exception_handlers(app: FastAPI, settings: Settings) -> None:
             status_code=exc.status_code,
             content=_error_payload(
                 code="http_error",
-                message=str(exc.detail) if exc.detail else "HTTP request failed.",
+                message=exc.detail if exc.detail else "HTTP request failed.",
                 request=request,
             ),
         )

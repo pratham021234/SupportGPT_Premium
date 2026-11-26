@@ -1,10 +1,10 @@
 """SQLAlchemy model registry.
 
-Domain models (organizations, users, roles, tickets, knowledge sources, etc.)
-will be imported here as modules are introduced so Alembic autogenerate
-discovers all metadata automatically.
+All ORM models must be imported here so Alembic autogenerate discovers their
+table metadata automatically.
 """
 
 from app.db.base import Base
+from app.models.contact_message import ContactMessage
 
-__all__ = ["Base"]
+__all__ = ["Base", "ContactMessage"]

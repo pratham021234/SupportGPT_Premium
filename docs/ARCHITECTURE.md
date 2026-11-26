@@ -30,10 +30,11 @@ This document describes the technical architecture established during Prompt 0 a
 ### Frontend (`apps/web`)
 
 - **Framework**: Next.js App Router with React and strict TypeScript (`strict: true`, `noUncheckedIndexedAccess: true`).
-- **Styling & Design System Readiness**: Tailwind CSS v4 (`@tailwindcss/postcss`) layered over neutral semantic CSS custom properties (`src/styles/tokens.css`) and light/dark theme switching via `next-themes`. Brand identity, marketing layouts, and feature UI modules are intentionally deferred to subsequent phases.
+- **Design System & Public Website**: Tailwind CSS v4 (`@tailwindcss/postcss`) layered over SupportGPT's enterprise design tokens (`src/styles/tokens.css`: warm-alabaster light canvas, deep obsidian contrast surfaces, cobalt brand accents, verified-emerald signals, and dark theme support) and typography pairing (`Plus Jakarta Sans`, `Newsreader`, `JetBrains Mono`).
+- **Public Routes**: `/`, `/about`, `/features`, `/solutions`, `/how-it-works`, `/pricing`, `/contact`, `/faq`, an honest `/sign-in` workspace-access notice, plus `sitemap.xml` and `robots.txt`.
 - **State & Validation Boundaries**:
-  - `src/lib/env.ts`: Zod-validated public environment configuration.
-  - `src/lib/api-client.ts`: Typed HTTP fetch wrapper configured with `credentials: "include"` and normalized `ApiErrorEnvelope` parsing.
+  - `src/lib/env.ts`: Zod-validated public environment configuration (including optional contact/social URLs).
+  - `src/lib/api-client.ts`: Typed HTTP fetch wrapper configured with `credentials: "include"`, `submitContactEnquiry()`, and normalized `ApiErrorEnvelope` parsing.
   - `src/providers/`: Centralized `ThemeProvider`, `QueryProvider` (TanStack Query), and `MotionConfig` (`reducedMotion="user"`).
 - **Resilience**: Root `error.tsx`, `global-error.tsx`, and `not-found.tsx` boundaries.
 
@@ -43,10 +44,11 @@ Organized by technical responsibility and ready for domain modules:
 
 - `app/core/`: Startup environment validation (`config.py`), structured logging with recursive secret redaction (`logging.py`), centralized error handling (`exceptions.py`), and security baseline contracts (`security.py`).
 - `app/db/`: Async SQLAlchemy 2.x `DeclarativeBase`, naming conventions, `TimestampMixin`, `TenantScopedMixin`, async engine/session lifecycle (`session.py`), and async Redis connection lifecycle (`redis.py`).
-- `app/models/`: SQLAlchemy model registry imported by Alembic (`alembic/env.py`). No product tables are created yet.
-- `app/schemas/`: Pydantic v2 request/response schemas (`health.py`).
-- `app/services/`: Application service layer (`health_service.py`) keeping business/orchestration logic decoupled from FastAPI route handlers.
-- `app/api/`: Versioned routing under `/api/v1` (`v1/router.py`, `v1/health.py`) alongside root liveness (`GET /health`).
+- `app/models/`: SQLAlchemy model registry imported by Alembic (`alembic/env.py`), currently holding `ContactMessage` for persisted public contact enquiries.
+- `app/repositories/`: Data access layer (`contact_repository.py`).
+- `app/schemas/`: Pydantic v2 request/response schemas (`health.py`, `contact.py`).
+- `app/services/`: Application service layer (`health_service.py`, `contact_service.py`) keeping business/orchestration logic decoupled from FastAPI route handlers.
+- `app/api/`: Versioned routing under `/api/v1` (`v1/router.py`, `v1/health.py`, `v1/contact.py`) alongside root liveness (`GET /health`).
 - `app/integrations/`: Vendor-neutral AI provider protocols (`ai/base.py`, `ai/registry.py`) and tenant-isolated vector retrieval contracts (`vector/base.py`, `vector/qdrant.py`).
 - `app/workers/`: Celery app configuration (`celery_app.py`) with dedicated queues (`default`, `rag`, `evals`) and diagnostic `system.ping` task (`tasks/system.py`).
 

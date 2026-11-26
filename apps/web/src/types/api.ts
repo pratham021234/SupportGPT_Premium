@@ -30,3 +30,24 @@ export interface ApiErrorEnvelope {
     details?: unknown;
   };
 }
+
+export type EnquiryType = "sales" | "product" | "partnership" | "general";
+
+export interface ContactSubmissionPayload {
+  full_name: string;
+  work_email: string;
+  company: string;
+  enquiry_type: EnquiryType;
+  subject: string;
+  message: string;
+  website?: string;
+}
+
+export interface ContactSubmissionResponse {
+  id: string;
+  status: "recorded";
+  delivery_status: "persisted_email_unconfigured" | "persisted_email_queued";
+  email_delivery_configured: boolean;
+  message: string;
+  created_at: string;
+}
