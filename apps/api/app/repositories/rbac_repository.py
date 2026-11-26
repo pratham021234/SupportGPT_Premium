@@ -70,7 +70,7 @@ class RbacRepository:
             .group_by(UserRoleAssignment.role_id)
         )
         rows = (await self.session.execute(stmt)).all()
-        return {role_id: int(count) for role_id, count in rows}
+        return {role_id: count for role_id, count in rows}
 
     async def get_role_for_organization(
         self,
@@ -211,7 +211,7 @@ class RbacRepository:
                 OrganizationMembership.organization_id == organization_id,
             )
         )
-        return int((await self.session.scalar(stmt)) or 0)
+        return (await self.session.scalar(stmt)) or 0
 
     async def list_organization_members(
         self,
@@ -309,7 +309,7 @@ class RbacRepository:
         )
         if exclude_membership_id is not None:
             stmt = stmt.where(OrganizationMembership.id != exclude_membership_id)
-        return int((await self.session.scalar(stmt)) or 0)
+        return (await self.session.scalar(stmt)) or 0
 
     async def replace_membership_roles(
         self,
