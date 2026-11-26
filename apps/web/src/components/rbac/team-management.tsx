@@ -16,6 +16,7 @@ import {
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { TeamInvitationsPanel } from "@/components/onboarding/team-invitations-panel";
 import { ActionButton, ActionLink } from "@/components/ui/button";
 import {
   ApiClientError,
@@ -565,10 +566,14 @@ export function TeamManagement() {
 
       {!loading && totalCount === 1 && !searchInput.trim() && statusFilter === "all" && (
         <div className="rounded-xl border border-line bg-elevated/60 p-4 text-xs leading-relaxed text-ink-secondary">
-          Your workspace currently has 1 verified member. Additional team members added via
-          organization provisioning will appear here for multi-role assignment.
+          Your workspace currently has 1 verified member. Invite additional team members below or
+          via workspace onboarding.
         </div>
       )}
+
+      <div className="border-t border-line pt-6">
+        <TeamInvitationsPanel onChanged={() => loadData(searchInput, statusFilter)} />
+      </div>
     </div>
   );
 }

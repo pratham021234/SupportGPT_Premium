@@ -47,6 +47,7 @@ class AuthRepository:
         stmt = (
             select(User)
             .options(*self._user_load_options())
+            .execution_options(populate_existing=True)
             .where(User.email == email.lower())
             .limit(1)
         )
@@ -54,7 +55,13 @@ class AuthRepository:
         return result.scalar_one_or_none()
 
     async def get_user_by_id(self, user_id: UUID) -> User | None:
-        stmt = select(User).options(*self._user_load_options()).where(User.id == user_id).limit(1)
+        stmt = (
+            select(User)
+            .options(*self._user_load_options())
+            .execution_options(populate_existing=True)
+            .where(User.id == user_id)
+            .limit(1)
+        )
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 

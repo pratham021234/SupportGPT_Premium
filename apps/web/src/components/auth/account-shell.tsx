@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeft, KeyRound, LogOut, Users } from "lucide-react";
+import { ArrowLeft, KeyRound, LogOut, Sparkles, Users } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { ReactNode } from "react";
@@ -20,6 +20,14 @@ export function AccountShell({ children }: { children: ReactNode }) {
   };
 
   const canManageWorkspaceRbac = hasAnyOrgPermission(user, ["members.read", "roles.read"]);
+  const canViewOnboarding = hasAnyOrgPermission(user, [
+    "organization.settings.manage",
+    "organization.update",
+    "members.manage",
+    "knowledge.create",
+    "ai.configure",
+    "integrations.read",
+  ]);
   const rbacHref = hasOrgPermission(user, "members.read")
     ? "/app/settings/team"
     : "/app/settings/roles";
@@ -38,6 +46,15 @@ export function AccountShell({ children }: { children: ReactNode }) {
           </div>
 
           <div className="flex items-center gap-2.5">
+            {canViewOnboarding && (
+              <Link
+                href="/app/onboarding"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-accent/25 bg-accent-soft px-2.5 py-1.5 text-xs font-medium text-accent transition-colors hover:border-accent/50"
+              >
+                <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Onboarding</span>
+              </Link>
+            )}
             {canManageWorkspaceRbac && (
               <Link
                 href={rbacHref}

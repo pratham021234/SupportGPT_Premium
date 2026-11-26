@@ -2,8 +2,8 @@
 
 **SupportGPT** is an enterprise-grade, multi-tenant AI customer support SaaS platform.
 
-> **Current Stage — Prompt 3 (Public Website + Authentication + Enterprise RBAC)**
-> This repository contains the verified technical foundation, the public-facing SupportGPT website, the persisted `POST /api/v1/contact` enquiry flow, complete authentication/session security (`/sign-up`, `/sign-in`, `/verify-email`, `/verification-*`, `/forgot-password`, `/reset-password`, `/account/sessions`), and multi-tenant Enterprise RBAC (`/app/settings/team`, `/app/settings/roles`, `/app/settings/roles/[roleId]` backed by `/api/v1/rbac/*`, `/api/v1/platform/*`, and Alembic migration `0003_rbac_tables`). Invitations, ticketing, inbox, knowledge/RAG, and AI product modules will be built in subsequent phases.
+> **Current Stage — Prompt 4 (Onboarding Wizard, Invitations & Setup Configuration)**
+> This repository contains the verified technical foundation, the public-facing SupportGPT website, the persisted `POST /api/v1/contact` enquiry flow, complete authentication/session security, multi-tenant Enterprise RBAC (`/app/settings/team`, `/app/settings/roles`), and the resumable 12-step organization onboarding wizard (`/app/onboarding/*`, `/accept-invite`, `/api/v1/onboarding/*`, `/api/v1/invitations/*`, and Alembic migration `0004_onboarding_tables`). Ticketing, live inbox, full knowledge/RAG indexing console, AI agent runtime console, analytics, billing, and the public widget runtime will be built in subsequent phases.
 
 ---
 
@@ -217,6 +217,7 @@ _(Replace `.\.venv\Scripts\...` with `.venv/bin/...` on macOS/Linux.)_
 - [Architecture Overview](docs/ARCHITECTURE.md)
 - [Authentication & Session Security](docs/AUTHENTICATION.md)
 - [Enterprise RBAC & Authorization](docs/RBAC.md)
+- [Organization Onboarding & Setup](docs/ONBOARDING.md)
 - [Database & Storage Design](docs/DATABASE_DESIGN.md)
 - [API Conventions](docs/API_CONVENTIONS.md)
 - [Security Baseline](docs/SECURITY.md)

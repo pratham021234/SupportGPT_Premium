@@ -42,4 +42,9 @@ This document defines the security controls implemented in Prompt 0 and the mand
 5. **Database & Vector Tenant Scoping**:
    - Tenant-owned SQLAlchemy models inherit `TenantScopedMixin` and every query/repository method filters explicitly by `TenantContext.organization_id`.
    - Vector search contracts (`app/integrations/vector/base.py`) require `organization_id` on every upsert, search, and deletion call.
-6. **AI Action & Prompt Injection Safety**: Future AI tool executions and action workflows will execute only within verified tenant boundaries with explicit approval gates and audit logging.
+6. **Onboarding, Invitation & Ingestion Controls (Prompt 4)**:
+   - Team invitation tokens are hashed with SHA-256 before persistence, enforce single-use and expiration, forbid granting `Organization Owner` or `Platform Super Admin` roles via invitations, enforce role-delegation bounds (`can_assign_role`), and require matching email authentication when an invited user already holds an account.
+   - Public website knowledge URLs are validated by `apps/api/app/services/url_security.py` to block `localhost`, private/loopback/link-local/reserved IP ranges, non-HTTP(S) schemes, and private DNS destinations (SSRF mitigation).
+   - Knowledge file uploads enforce extension/MIME/signature checks, size caps (`KNOWLEDGE_MAX_FILE_SIZE_BYTES`), sanitized filenames, and UUID-named org-isolated paths preventing path traversal.
+   - Widget customization strips unsafe HTML markup and validates hex colors and allowed domain patterns; embed snippets expose only public `organization_id`/`public_widget_key` identifiers and never secret keys.
+7. **AI Action & Prompt Injection Safety**: Future AI tool executions and action workflows will execute only within verified tenant boundaries with explicit approval gates and audit logging.

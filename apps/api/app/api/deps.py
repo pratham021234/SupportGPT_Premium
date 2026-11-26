@@ -79,6 +79,21 @@ async def get_current_auth(
     )
 
 
+async def get_optional_auth(
+    request: Request,
+    settings: Settings = Depends(get_settings),
+    db: AsyncSession = Depends(get_db),
+) -> AuthenticatedContext | None:
+    """Resolve authenticated context when present, or None for public invitation inspect."""
+    access_token = request.cookies.get(settings.ACCESS_COOKIE_NAME)
+    if not access_token:
+        return None
+    try:
+        return await get_current_auth(request=request, settings=settings, db=db)
+    except AppError:
+        return None
+
+
 def require_permissions(
     *required_permissions: str,
 ) -> Callable[[AuthenticatedContext], Coroutine[Any, Any, AuthenticatedContext]]:

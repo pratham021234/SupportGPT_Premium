@@ -1,19 +1,18 @@
 # Database & Storage Design
 
-## 1. Current State (Prompt 3)
+## 1. Current State (Prompt 4)
 
-The persistence foundation is configured with Alembic async migrations across three chained revisions:
+The persistence foundation is configured with Alembic async migrations across four chained revisions:
 
 - **`0001_contact_messages` (`apps/api/alembic/versions/0001_create_contact_messages.py`)**: Creates `contact_messages` for persisted public enquiries (`ContactMessage`).
 - **`0002_auth_tables` (`apps/api/alembic/versions/0002_create_auth_tables.py`)**: Creates authentication, organization bootstrap, and session security tables (`users`, `organizations`, `organization_memberships`, `auth_sessions`, `email_verification_tokens`, `password_reset_tokens`, `auth_audit_events`).
-- **`0003_rbac_tables` (`apps/api/alembic/versions/0003_create_rbac_tables.py`)**: Introduces Enterprise RBAC, resource-level access policies, audit trails, and isolated platform administration:
-  - `permissions` (`Permission`): Seeded catalog of 44 canonical `resource.action` organization permissions.
-  - `roles` (`Role`): Global read-only system role templates (`organization_id IS NULL, is_system=True`, enforced via partial unique index `uq_roles_system_slug`) and custom organization roles (`organization_id IS NOT NULL`, unique per `(organization_id, slug)`).
-  - `role_permissions` (`RolePermission`): Maps granted permissions onto system and custom roles.
-  - `user_role_assignments` (`UserRoleAssignment`): Assigns multiple roles per `organization_memberships.id` with `UniqueConstraint("membership_id", "role_id")`.
-  - `resource_access_policies` (`ResourceAccessPolicy`): Tenant-scoped allow/deny resource rules (`organization`, `assigned`, `owned`, `specific_resource`).
-  - `platform_permissions`, `platform_roles`, `platform_role_permissions`, `platform_role_assignments`: Isolated Platform Super Admin tables (`expires_at`, `revoked_at`, `justification`).
-  - `rbac_audit_events` (`RbacAuditEvent`) & `platform_audit_events` (`PlatformAuditEvent`): Immutable authorization audit trails. Also backfills existing `owner` memberships to `user_role_assignments`.
+- **`0003_rbac_tables` (`apps/api/alembic/versions/0003_create_rbac_tables.py`)**: Introduces Enterprise RBAC, resource-level access policies, audit trails, and isolated platform administration (`permissions`, `roles`, `role_permissions`, `user_role_assignments`, `resource_access_policies`, `platform_*`, `rbac_audit_events`, `platform_audit_events`).
+- **`0004_onboarding_tables` (`apps/api/alembic/versions/0004_create_onboarding_tables.py`)**: Adds company profile columns to `organizations` and introduces onboarding, workspace, invitation, knowledge source, and setup configuration tables:
+  - `workspaces` (`Workspace`): Default workspace settings (`organization_id`-scoped without replacing organization tenancy).
+  - `organization_onboardings` (`OrganizationOnboarding`): Resumable onboarding progress (`status`, `current_step`, `completed_steps`, `step_payloads`, optimistic lock `version`, timestamps).
+  - `team_invitations` (`TeamInvitation`): Expiring, single-use team invitations storing SHA-256 `token_hash` with partial unique index `uq_team_invitations_org_email_pending` for `(organization_id, email) WHERE status = 'pending'`.
+  - `knowledge_sources` (`KnowledgeSource`) & `knowledge_documents` (`KnowledgeDocument`): Traceable organization-scoped files/URLs/FAQs and extracted text chunks.
+  - `ai_agent_configs`, `human_support_configs`, `widget_configs`: Persisted per-organization AI agent, human escalation, and chat widget customization configs.
 
 Implemented persistence components (`apps/api/app/db/`):
 

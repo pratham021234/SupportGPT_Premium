@@ -180,6 +180,11 @@ beforeEach(() => {
   mockReplace.mockReset();
   mockRefresh.mockReset();
   mockParams = {};
+  vi.spyOn(apiClient, "fetchTeamInvitations").mockResolvedValue({
+    invitations: [],
+    delegatable_roles: [],
+    total: 0,
+  });
 });
 
 describe("Enterprise RBAC Frontend UI", () => {

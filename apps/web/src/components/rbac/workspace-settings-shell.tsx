@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeft, KeyRound, LogOut, ShieldCheck, Users } from "lucide-react";
+import { ArrowLeft, KeyRound, LogOut, ShieldCheck, Sparkles, Users } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import type { ReactNode } from "react";
@@ -8,7 +8,7 @@ import { BrandLogo } from "@/components/brand/logo";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { ActionButton } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
-import { hasOrgPermission } from "@/lib/rbac";
+import { hasAnyOrgPermission, hasOrgPermission } from "@/lib/rbac";
 import { useAuth } from "@/providers/auth-provider";
 
 export function WorkspaceSettingsShell({ children }: { children: ReactNode }) {
@@ -23,8 +23,26 @@ export function WorkspaceSettingsShell({ children }: { children: ReactNode }) {
 
   const canViewMembers = hasOrgPermission(user, "members.read");
   const canViewRoles = hasOrgPermission(user, "roles.read");
+  const canViewOnboarding = hasAnyOrgPermission(user, [
+    "organization.settings.manage",
+    "organization.update",
+    "members.manage",
+    "knowledge.create",
+    "ai.configure",
+    "integrations.read",
+  ]);
 
   const navItems = [
+    ...(canViewOnboarding
+      ? [
+          {
+            href: "/app/onboarding",
+            label: "Workspace Onboarding",
+            icon: Sparkles,
+            active: pathname.startsWith("/app/onboarding"),
+          },
+        ]
+      : []),
     ...(canViewMembers
       ? [
           {

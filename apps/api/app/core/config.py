@@ -88,6 +88,9 @@ class Settings(BaseSettings):
     REMEMBER_ME_EXPIRE_DAYS: int = Field(default=30, ge=1, le=180)
     EMAIL_VERIFICATION_EXPIRE_HOURS: int = Field(default=24, ge=1, le=168)
     PASSWORD_RESET_EXPIRE_MINUTES: int = Field(default=30, ge=5, le=240)
+    INVITATION_EXPIRE_HOURS: int = Field(default=72, ge=1, le=336)
+    KNOWLEDGE_STORAGE_DIR: str = ""
+    KNOWLEDGE_MAX_FILE_SIZE_BYTES: int = Field(default=10_485_760, ge=1024, le=52_428_800)
     RATE_LIMIT_ALLOW_IN_MEMORY_FALLBACK: bool | None = None
     LOGIN_RATE_LIMIT_MAX_ATTEMPTS: int = Field(default=5, ge=1, le=50)
     LOGIN_RATE_LIMIT_WINDOW_SECONDS: int = Field(default=900, ge=30, le=86400)

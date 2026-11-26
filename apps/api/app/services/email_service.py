@@ -327,3 +327,40 @@ class AuthEmailService:
             html_body=html_body,
             text_body=text_body,
         )
+
+    async def send_team_invitation_email(
+        self,
+        *,
+        recipient_email: str,
+        organization_name: str,
+        inviter_name: str,
+        role_names: list[str],
+        raw_token: str,
+        expires_in_hours: int,
+    ) -> EmailDeliveryResult:
+        base_url = self._settings.FRONTEND_PUBLIC_URL.rstrip("/")
+        accept_url = f"{base_url}/accept-invite?token={quote(raw_token, safe='')}"
+        roles_display = ", ".join(role_names) if role_names else "Organization Member"
+        html_body, text_body = _render_branded_email(
+            preheader=f"You have been invited to join {organization_name} on SupportGPT.",
+            heading=f"Invitation to join {organization_name}",
+            greeting="Hello,",
+            intro=(
+                f"{inviter_name} invited you to join {organization_name} on SupportGPT with the "
+                f"following role(s): {roles_display}. Accept your invitation below to access the "
+                "workspace."
+            ),
+            cta_label="Accept Invitation",
+            cta_url=accept_url,
+            expiration_note=f"This single-use invitation expires in {expires_in_hours} hours.",
+            security_notice=(
+                "Only accept this invitation if you expected to join this workspace. "
+                "Do not forward this personal invitation link."
+            ),
+        )
+        return await self._provider.send_email(
+            recipient=recipient_email,
+            subject=f"You're invited to join {organization_name} on SupportGPT",
+            html_body=html_body,
+            text_body=text_body,
+        )

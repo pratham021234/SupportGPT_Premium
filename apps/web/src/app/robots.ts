@@ -14,6 +14,7 @@ export default function robots(): MetadataRoute.Robots {
           "/app/",
           "/sign-in",
           "/sign-up",
+          "/accept-invite",
           "/verify-email",
           "/verification-pending",
           "/verification-success",

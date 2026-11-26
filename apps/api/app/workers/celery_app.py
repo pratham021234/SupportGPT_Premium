@@ -15,7 +15,7 @@ def create_celery_app() -> Celery:
         "supportgpt",
         broker=settings.CELERY_BROKER_URL,
         backend=settings.CELERY_RESULT_BACKEND,
-        include=["app.workers.tasks.system"],
+        include=["app.workers.tasks.system", "app.workers.tasks.knowledge"],
     )
     app.conf.update(
         task_serializer="json",

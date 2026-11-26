@@ -17,6 +17,30 @@ import type {
   VerifyEmailResponse,
 } from "@/types/auth";
 import type {
+  AiAgentConfigData,
+  AiAgentConfigResponse,
+  HumanSupportConfigData,
+  HumanSupportConfigResponse,
+  InstallPreparationResponse,
+  InvitationInspectResponse,
+  KnowledgeSource,
+  KnowledgeSourcesListResponse,
+  OnboardingStateResponse,
+  OnboardingStepKey,
+  OrganizationProfileResponse,
+  ReadinessEvaluationResponse,
+  TeamInvitation,
+  TeamInvitationBatchResponse,
+  TeamInvitationsListResponse,
+  TeamStructureOverviewResponse,
+  TestAgentResponse,
+  UpdateOrganizationProfilePayload,
+  UpdateWidgetConfigPayload,
+  UpdateWorkspaceSetupPayload,
+  WidgetConfigResponse,
+  WorkspaceSetupResponse,
+} from "@/types/onboarding";
+import type {
   CreateCustomRolePayload,
   OrganizationMember,
   OrganizationMembersListResponse,
@@ -346,5 +370,311 @@ export async function updateMemberStatus(
 export function fetchRbacAuditLogs(limit = 50): Promise<RbacAuditLogsListResponse> {
   return apiFetch<RbacAuditLogsListResponse>(`/api/v1/rbac/audit-logs?limit=${limit}`, {
     method: "GET",
+  });
+}
+
+export function fetchOnboardingState(): Promise<OnboardingStateResponse> {
+  return apiFetch<OnboardingStateResponse>("/api/v1/onboarding", { method: "GET" });
+}
+
+export async function startOnboardingWorkflow(
+  expectedVersion?: number,
+): Promise<OnboardingStateResponse> {
+  await ensureCsrfToken();
+  return apiFetch<OnboardingStateResponse>("/api/v1/onboarding/start", {
+    method: "POST",
+    includeCsrf: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(expectedVersion ? { expected_version: expectedVersion } : {}),
+  });
+}
+
+export async function updateOnboardingProgress(payload: {
+  current_step: OnboardingStepKey;
+  mark_reviewed?: boolean;
+  expected_version?: number;
+}): Promise<OnboardingStateResponse> {
+  await ensureCsrfToken();
+  return apiFetch<OnboardingStateResponse>("/api/v1/onboarding/progress", {
+    method: "PATCH",
+    includeCsrf: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchOrganizationProfile(): Promise<OrganizationProfileResponse> {
+  return apiFetch<OrganizationProfileResponse>("/api/v1/onboarding/organization-profile", {
+    method: "GET",
+  });
+}
+
+export async function updateOrganizationProfile(
+  payload: UpdateOrganizationProfilePayload,
+): Promise<OrganizationProfileResponse> {
+  await ensureCsrfToken();
+  return apiFetch<OrganizationProfileResponse>("/api/v1/onboarding/organization-profile", {
+    method: "PUT",
+    includeCsrf: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchWorkspaceSetup(): Promise<WorkspaceSetupResponse> {
+  return apiFetch<WorkspaceSetupResponse>("/api/v1/onboarding/workspace", { method: "GET" });
+}
+
+export async function updateWorkspaceSetup(
+  payload: UpdateWorkspaceSetupPayload,
+): Promise<WorkspaceSetupResponse> {
+  await ensureCsrfToken();
+  return apiFetch<WorkspaceSetupResponse>("/api/v1/onboarding/workspace", {
+    method: "PUT",
+    includeCsrf: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchTeamInvitations(): Promise<TeamInvitationsListResponse> {
+  return apiFetch<TeamInvitationsListResponse>("/api/v1/onboarding/invitations", {
+    method: "GET",
+  });
+}
+
+export async function createTeamInvitations(payload: {
+  emails: string[];
+  role_ids: string[];
+}): Promise<TeamInvitationBatchResponse> {
+  await ensureCsrfToken();
+  return apiFetch<TeamInvitationBatchResponse>("/api/v1/onboarding/invitations", {
+    method: "POST",
+    includeCsrf: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function resendTeamInvitation(invitationId: string): Promise<TeamInvitation> {
+  await ensureCsrfToken();
+  return apiFetch<TeamInvitation>(
+    `/api/v1/onboarding/invitations/${encodeURIComponent(invitationId)}/resend`,
+    {
+      method: "POST",
+      includeCsrf: true,
+    },
+  );
+}
+
+export async function revokeTeamInvitation(invitationId: string): Promise<TeamInvitation> {
+  await ensureCsrfToken();
+  return apiFetch<TeamInvitation>(
+    `/api/v1/onboarding/invitations/${encodeURIComponent(invitationId)}/revoke`,
+    {
+      method: "POST",
+      includeCsrf: true,
+    },
+  );
+}
+
+export function inspectTeamInvitation(token: string): Promise<InvitationInspectResponse> {
+  return apiFetch<InvitationInspectResponse>(
+    `/api/v1/invitations/inspect?token=${encodeURIComponent(token)}`,
+    { method: "GET" },
+  );
+}
+
+export async function acceptInvitationAuthenticated(
+  token: string,
+): Promise<{ organization_id: string; organization_name: string; message: string }> {
+  await ensureCsrfToken();
+  return apiFetch<{ organization_id: string; organization_name: string; message: string }>(
+    "/api/v1/invitations/accept",
+    {
+      method: "POST",
+      includeCsrf: true,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token }),
+    },
+  );
+}
+
+export async function acceptInvitationNewUser(payload: {
+  token: string;
+  full_name: string;
+  password: string;
+  confirm_password: string;
+  accept_terms: boolean;
+}): Promise<AuthSessionResponse> {
+  const resp = await apiFetch<AuthSessionResponse>("/api/v1/invitations/accept-new-user", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  setInMemoryCsrfToken(resp.csrf_token);
+  return resp;
+}
+
+export function fetchTeamOverview(): Promise<TeamStructureOverviewResponse> {
+  return apiFetch<TeamStructureOverviewResponse>("/api/v1/onboarding/team-overview", {
+    method: "GET",
+  });
+}
+
+export function fetchKnowledgeSources(): Promise<KnowledgeSourcesListResponse> {
+  return apiFetch<KnowledgeSourcesListResponse>("/api/v1/onboarding/knowledge-sources", {
+    method: "GET",
+  });
+}
+
+export async function uploadKnowledgeFile(file: File, name?: string): Promise<KnowledgeSource> {
+  await ensureCsrfToken();
+  const formData = new FormData();
+  formData.append("file", file);
+  if (name?.trim()) {
+    formData.append("name", name.trim());
+  }
+  return apiFetch<KnowledgeSource>("/api/v1/onboarding/knowledge-sources/upload", {
+    method: "POST",
+    includeCsrf: true,
+    timeoutMs: 25000,
+    body: formData,
+  });
+}
+
+export async function createKnowledgeWebsite(payload: {
+  name: string;
+  source_url: string;
+}): Promise<KnowledgeSource> {
+  await ensureCsrfToken();
+  return apiFetch<KnowledgeSource>("/api/v1/onboarding/knowledge-sources/website", {
+    method: "POST",
+    includeCsrf: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function createKnowledgeFaq(payload: {
+  name: string;
+  question: string;
+  answer: string;
+}): Promise<KnowledgeSource> {
+  await ensureCsrfToken();
+  return apiFetch<KnowledgeSource>("/api/v1/onboarding/knowledge-sources/faq", {
+    method: "POST",
+    includeCsrf: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateKnowledgeSourceStatus(
+  sourceId: string,
+  action: "retry" | "disable" | "enable",
+): Promise<KnowledgeSource> {
+  await ensureCsrfToken();
+  return apiFetch<KnowledgeSource>(
+    `/api/v1/onboarding/knowledge-sources/${encodeURIComponent(sourceId)}`,
+    {
+      method: "PATCH",
+      includeCsrf: true,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action }),
+    },
+  );
+}
+
+export async function deleteKnowledgeSource(sourceId: string): Promise<GenericActionResponse> {
+  await ensureCsrfToken();
+  return apiFetch<GenericActionResponse>(
+    `/api/v1/onboarding/knowledge-sources/${encodeURIComponent(sourceId)}`,
+    {
+      method: "DELETE",
+      includeCsrf: true,
+    },
+  );
+}
+
+export function fetchAiAgentConfig(): Promise<AiAgentConfigResponse> {
+  return apiFetch<AiAgentConfigResponse>("/api/v1/onboarding/ai-config", { method: "GET" });
+}
+
+export async function updateAiAgentConfig(
+  payload: AiAgentConfigData & { expected_version?: number },
+): Promise<AiAgentConfigResponse> {
+  await ensureCsrfToken();
+  return apiFetch<AiAgentConfigResponse>("/api/v1/onboarding/ai-config", {
+    method: "PUT",
+    includeCsrf: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchHumanSupportConfig(): Promise<HumanSupportConfigResponse> {
+  return apiFetch<HumanSupportConfigResponse>("/api/v1/onboarding/human-support", {
+    method: "GET",
+  });
+}
+
+export async function updateHumanSupportConfig(
+  payload: HumanSupportConfigData & { expected_version?: number },
+): Promise<HumanSupportConfigResponse> {
+  await ensureCsrfToken();
+  return apiFetch<HumanSupportConfigResponse>("/api/v1/onboarding/human-support", {
+    method: "PUT",
+    includeCsrf: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchWidgetConfig(): Promise<WidgetConfigResponse> {
+  return apiFetch<WidgetConfigResponse>("/api/v1/onboarding/widget", { method: "GET" });
+}
+
+export async function updateWidgetConfig(
+  payload: UpdateWidgetConfigPayload,
+): Promise<WidgetConfigResponse> {
+  await ensureCsrfToken();
+  return apiFetch<WidgetConfigResponse>("/api/v1/onboarding/widget", {
+    method: "PUT",
+    includeCsrf: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function executeOnboardingTestAgent(question: string): Promise<TestAgentResponse> {
+  await ensureCsrfToken();
+  return apiFetch<TestAgentResponse>("/api/v1/onboarding/test-agent", {
+    method: "POST",
+    includeCsrf: true,
+    timeoutMs: 30000,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ question }),
+  });
+}
+
+export function fetchInstallPreparation(): Promise<InstallPreparationResponse> {
+  return apiFetch<InstallPreparationResponse>("/api/v1/onboarding/install", { method: "GET" });
+}
+
+export function fetchOnboardingReadiness(): Promise<ReadinessEvaluationResponse> {
+  return apiFetch<ReadinessEvaluationResponse>("/api/v1/onboarding/readiness", { method: "GET" });
+}
+
+export async function completeOnboardingWorkflow(payload?: {
+  expected_version?: number;
+  require_production_ready?: boolean;
+}): Promise<ReadinessEvaluationResponse> {
+  await ensureCsrfToken();
+  return apiFetch<ReadinessEvaluationResponse>("/api/v1/onboarding/complete", {
+    method: "POST",
+    includeCsrf: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload ?? {}),
   });
 }
