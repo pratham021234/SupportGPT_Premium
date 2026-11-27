@@ -63,6 +63,7 @@ from app.models.tickets import (
 )
 from app.models.user import User
 from app.models.user_role_assignment import UserRoleAssignment
+from app.models.widget import WidgetVisitorSession
 from app.models.workspace import Workspace
 
 __all__ = [
@@ -93,6 +94,7 @@ __all__ = [
     "KnowledgeDocument",
     "KnowledgeIngestionJob",
     "KnowledgeRetrievalLog",
+    "WidgetVisitorSession",
     "KnowledgeSource",
     "OperationalEvent",
     "Organization",

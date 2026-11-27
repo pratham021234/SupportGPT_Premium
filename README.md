@@ -227,6 +227,7 @@ _(Replace `.\.venv\Scripts\...` with `.venv/bin/...` on macOS/Linux.)_
 - [Timezone-Aware SLA Engine](docs/SLA_ENGINE.md)
 - [Escalations & Worker Architecture](docs/ESCALATIONS.md)
 - [Enterprise Knowledge & RAG Engine](docs/KNOWLEDGE_BASE.md)
+- [Customer Support Widget](docs/CUSTOMER_WIDGET.md)
 - [Real-Time Streaming](docs/REALTIME.md)
 - [Channel Adapters](docs/CHANNEL_ADAPTERS.md)
 - [Security Baseline](docs/SECURITY.md)

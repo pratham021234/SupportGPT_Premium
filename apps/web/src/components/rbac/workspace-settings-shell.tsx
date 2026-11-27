@@ -1,6 +1,15 @@
 "use client";
 
-import { ArrowLeft, KeyRound, LogOut, ShieldCheck, Sparkles, Timer, Users } from "lucide-react";
+import {
+  ArrowLeft,
+  KeyRound,
+  LogOut,
+  MessageSquare,
+  ShieldCheck,
+  Sparkles,
+  Timer,
+  Users,
+} from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import type { ReactNode } from "react";
@@ -82,6 +91,20 @@ export function WorkspaceSettingsShell({ children }: { children: ReactNode }) {
             label: "SLA & Escalations",
             icon: Timer,
             active: pathname.startsWith("/app/settings/sla"),
+          },
+        ]
+      : []),
+    ...(hasAnyOrgPermission(user, [
+      "widget.read",
+      "widget.manage",
+      "organization.settings.read",
+    ])
+      ? [
+          {
+            href: "/app/settings/widget",
+            label: "Support Widget",
+            icon: MessageSquare,
+            active: pathname.startsWith("/app/settings/widget"),
           },
         ]
       : []),

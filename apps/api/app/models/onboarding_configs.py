@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import JSON, Boolean, ForeignKey, String, Text, Uuid
+from sqlalchemy import JSON, Boolean, ForeignKey, Integer, String, Text, Uuid
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base, TenantScopedMixin, TimestampMixin
@@ -108,6 +108,33 @@ class WidgetConfig(Base, TimestampMixin, TenantScopedMixin):
     language: Mapped[str] = mapped_column(String(32), nullable=False, default="en")
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     allowed_domains: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    brand_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    welcome_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    company_logo_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    ai_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    human_handoff_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    ticket_escalation_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    offline_message: Mapped[str] = mapped_column(
+        Text,
+        nullable=False,
+        default=(
+            "Our support team is currently offline. Leave your message and email "
+            "so we can follow up."
+        ),
+    )
+    business_hours_calendar_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("business_hours_calendars.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    enforce_business_hours: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    selected_collection_ids: Mapped[list[str]] = mapped_column(
+        JSON, nullable=False, default=list
+    )
+    collect_visitor_name: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    collect_visitor_email: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    require_visitor_email: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     updated_by_user_id: Mapped[UUID | None] = mapped_column(
         Uuid(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )

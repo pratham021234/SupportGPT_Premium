@@ -137,6 +137,21 @@ import type {
   KnowledgeSourceItem,
   KnowledgeSourceListResponse,
 } from "@/types/knowledge";
+import type {
+  UpdateWidgetAdminConfigPayload,
+  WidgetAdminConfigResponse,
+  WidgetConversationItem,
+  WidgetConversationListResponse,
+  WidgetCreateTicketPayload,
+  WidgetHandoffPayload,
+  WidgetPublicBootstrap,
+  WidgetSendMessagePayload,
+  WidgetSendMessageResponse,
+  WidgetSessionInitPayload,
+  WidgetSessionResponse,
+  WidgetStartConversationPayload,
+  WidgetTicketResponse,
+} from "@/types/widget";
 
 export class ApiClientError extends Error {
   readonly status: number;
@@ -2311,6 +2326,210 @@ export function fetchKnowledgeGaps(signal?: AbortSignal): Promise<KnowledgeGapsR
   });
 }
 
+// ---------------------------------------------------------------------------
+// Customer Support Widget (Workspace Admin & Public Visitor Runtime)
+// ---------------------------------------------------------------------------
+
+export function fetchAdminWidgetSettings(signal?: AbortSignal): Promise<WidgetAdminConfigResponse> {
+  return apiFetch<WidgetAdminConfigResponse>("/api/v1/settings/widget", {
+    method: "GET",
+    signal,
+  });
+}
+
+export async function updateAdminWidgetSettings(
+  payload: UpdateWidgetAdminConfigPayload,
+): Promise<WidgetAdminConfigResponse> {
+  await ensureCsrfToken();
+  return apiFetch<WidgetAdminConfigResponse>("/api/v1/settings/widget", {
+    method: "PUT",
+    includeCsrf: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+async function widgetPublicFetch<T>(
+  path: string,
+  options: {
+    method?: string;
+    sessionToken?: string | null;
+    body?: unknown;
+    timeoutMs?: number;
+    signal?: AbortSignal;
+  } = {},
+): Promise<T> {
+  const { method = "GET", sessionToken, body, timeoutMs = 20000, signal } = options;
+  const baseUrl = env.NEXT_PUBLIC_API_BASE_URL.replace(/\/$/, "");
+  const normalizedPath = path.startsWith("/") ? path : `/${path}`;
+  const headers = new Headers({ Accept: "application/json" });
+  if (sessionToken) {
+    headers.set("X-Widget-Session", sessionToken);
+  }
+  if (body !== undefined) {
+    headers.set("Content-Type", "application/json");
+  }
+  const response = await fetch(`${baseUrl}${normalizedPath}`, {
+    method,
+    credentials: "omit",
+    headers,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+    signal: signal ?? AbortSignal.timeout(timeoutMs),
+  });
+  if (!response.ok) {
+    let message = `Request failed with status ${response.status}`;
+    let code = "http_error";
+    try {
+      const payload = (await response.json()) as Partial<ApiErrorEnvelope>;
+      if (payload.error) {
+        message = payload.error.message || message;
+        code = payload.error.code || code;
+      }
+    } catch {
+      // Non-JSON error body
+    }
+    throw new ApiClientError(message, response.status, code);
+  }
+  return (await response.json()) as T;
+}
+
+export function bootstrapPublicWidget(
+  widgetId: string,
+  hostOrigin?: string | null,
+  signal?: AbortSignal,
+): Promise<WidgetPublicBootstrap> {
+  const qs = new URLSearchParams();
+  if (hostOrigin) {
+    qs.set("origin", hostOrigin);
+  }
+  const q = qs.toString();
+  return widgetPublicFetch<WidgetPublicBootstrap>(
+    `/api/v1/widget/bootstrap/${encodeURIComponent(widgetId)}${q ? `?${q}` : ""}`,
+    { method: "GET", signal },
+  );
+}
+
+export function initWidgetSession(
+  payload: WidgetSessionInitPayload,
+): Promise<WidgetSessionResponse> {
+  return widgetPublicFetch<WidgetSessionResponse>("/api/v1/widget/sessions", {
+    method: "POST",
+    body: payload,
+  });
+}
+
+export function fetchWidgetConversations(
+  sessionToken: string,
+  hostOrigin?: string | null,
+  signal?: AbortSignal,
+): Promise<WidgetConversationListResponse> {
+  const qs = new URLSearchParams();
+  if (hostOrigin) {
+    qs.set("host_origin", hostOrigin);
+  }
+  const q = qs.toString();
+  return widgetPublicFetch<WidgetConversationListResponse>(
+    `/api/v1/widget/conversations${q ? `?${q}` : ""}`,
+    { method: "GET", sessionToken, signal },
+  );
+}
+
+export function startWidgetConversation(
+  sessionToken: string,
+  payload: WidgetStartConversationPayload,
+): Promise<WidgetSendMessageResponse> {
+  return widgetPublicFetch<WidgetSendMessageResponse>("/api/v1/widget/conversations", {
+    method: "POST",
+    sessionToken,
+    body: payload,
+    timeoutMs: 30000,
+  });
+}
+
+export function fetchWidgetConversation(
+  sessionToken: string,
+  conversationId: string,
+  hostOrigin?: string | null,
+  signal?: AbortSignal,
+): Promise<WidgetConversationItem> {
+  const qs = new URLSearchParams();
+  if (hostOrigin) {
+    qs.set("host_origin", hostOrigin);
+  }
+  const q = qs.toString();
+  return widgetPublicFetch<WidgetConversationItem>(
+    `/api/v1/widget/conversations/${encodeURIComponent(conversationId)}${q ? `?${q}` : ""}`,
+    { method: "GET", sessionToken, signal },
+  );
+}
+
+export function sendWidgetMessage(
+  sessionToken: string,
+  conversationId: string,
+  payload: WidgetSendMessagePayload,
+): Promise<WidgetSendMessageResponse> {
+  return widgetPublicFetch<WidgetSendMessageResponse>(
+    `/api/v1/widget/conversations/${encodeURIComponent(conversationId)}/messages`,
+    {
+      method: "POST",
+      sessionToken,
+      body: payload,
+      timeoutMs: 30000,
+    },
+  );
+}
+
+export function requestWidgetHandoff(
+  sessionToken: string,
+  conversationId: string,
+  payload: WidgetHandoffPayload,
+): Promise<WidgetConversationItem> {
+  return widgetPublicFetch<WidgetConversationItem>(
+    `/api/v1/widget/conversations/${encodeURIComponent(conversationId)}/handoff`,
+    { method: "POST", sessionToken, body: payload },
+  );
+}
+
+export function createWidgetTicket(
+  sessionToken: string,
+  conversationId: string,
+  payload: WidgetCreateTicketPayload,
+): Promise<WidgetTicketResponse> {
+  return widgetPublicFetch<WidgetTicketResponse>(
+    `/api/v1/widget/conversations/${encodeURIComponent(conversationId)}/ticket`,
+    { method: "POST", sessionToken, body: payload },
+  );
+}
+
+export function closeWidgetConversation(
+  sessionToken: string,
+  conversationId: string,
+  hostOrigin?: string | null,
+): Promise<WidgetConversationItem> {
+  const qs = new URLSearchParams();
+  if (hostOrigin) {
+    qs.set("host_origin", hostOrigin);
+  }
+  const q = qs.toString();
+  return widgetPublicFetch<WidgetConversationItem>(
+    `/api/v1/widget/conversations/${encodeURIComponent(conversationId)}/close${q ? `?${q}` : ""}`,
+    { method: "POST", sessionToken },
+  );
+}
+
+export function buildWidgetEventsUrl(
+  conversationId: string,
+  sessionToken: string,
+  hostOrigin?: string | null,
+): string {
+  const baseUrl = env.NEXT_PUBLIC_API_BASE_URL.replace(/\/$/, "");
+  const qs = new URLSearchParams({ session_token: sessionToken });
+  if (hostOrigin) {
+    qs.set("host_origin", hostOrigin);
+  }
+  return `${baseUrl}/api/v1/widget/conversations/${encodeURIComponent(conversationId)}/events?${qs.toString()}`;
+}
+
 export const apiClient = {
   fetchDashboardOverview,
   fetchDashboardMetrics,
@@ -2411,5 +2630,17 @@ export const apiClient = {
   verifyKnowledgeCitations,
   fetchKnowledgeJobs,
   fetchKnowledgeGaps,
+  fetchAdminWidgetSettings,
+  updateAdminWidgetSettings,
+  bootstrapPublicWidget,
+  initWidgetSession,
+  fetchWidgetConversations,
+  startWidgetConversation,
+  fetchWidgetConversation,
+  sendWidgetMessage,
+  requestWidgetHandoff,
+  createWidgetTicket,
+  closeWidgetConversation,
+  buildWidgetEventsUrl,
 };
 

@@ -83,6 +83,11 @@ const ROUTE_CRUMBS: Record<string, Crumb[]> = {
     { label: "SLA Policies", href: "/app/settings/sla" },
     { label: "Escalation Rules" },
   ],
+  "/app/settings/widget": [
+    { label: "Workspace", href: "/app" },
+    { label: "Administration" },
+    { label: "Support Widget" },
+  ],
 };
 
 export function AppBreadcrumbs() {

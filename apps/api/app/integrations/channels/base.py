@@ -215,9 +215,63 @@ PLANNED_CHANNELS: tuple[ChannelDescriptor, ...] = (
     ),
 )
 
+class SupportWidgetChannelAdapter:
+    """Operational customer-facing embeddable website support widget channel."""
+
+    descriptor = ChannelDescriptor(
+        key="support_widget",
+        label="Support Widget",
+        status="operational",
+        operational=True,
+        supports_inbound=True,
+        supports_outbound_reply=True,
+        description="Embeddable customer support widget hosted on customer websites.",
+    )
+
+    def normalize_inbound(self, payload: dict[str, Any]) -> NormalizedInboundEvent:
+        return NormalizedInboundEvent(
+            channel=self.descriptor.key,
+            external_thread_id=payload.get("external_thread_id"),
+            external_message_id=payload.get("external_message_id"),
+            idempotency_key=payload.get("idempotency_key"),
+            subject=payload.get("subject"),
+            body=str(payload.get("body", "")).strip(),
+            customer_external_id=payload.get("customer_external_id"),
+            customer_email=payload.get("customer_email"),
+            customer_phone=payload.get("customer_phone"),
+            customer_name=payload.get("customer_name"),
+            customer_company=payload.get("customer_company"),
+            metadata=dict(payload.get("metadata") or {}),
+        )
+
+    async def deliver_outbound_reply(
+        self,
+        *,
+        organization_id: UUID,
+        conversation_id: UUID,
+        message_id: UUID,
+        visibility: str,
+        body: str,
+        external_thread_id: str | None,
+    ) -> ChannelDeliveryResult:
+        if visibility != "public":
+            raise ValueError("Internal notes cannot be delivered to external widget visitors.")
+        if not body.strip():
+            raise ValueError("Cannot deliver an empty message body.")
+        return ChannelDeliveryResult(
+            delivery_status="delivered",
+            external_message_id=f"widget:{conversation_id}:{message_id}",
+            detail=(
+                "Delivered customer-visible reply to live embeddable widget stream "
+                f"for organization {organization_id}."
+            ),
+        )
+
+
 _OPERATIONAL_ADAPTERS: dict[str, ChannelAdapter] = {
     "workspace_inbox": WorkspaceInboxChannelAdapter(),
     "api_inbound": ApiInboundChannelAdapter(),
+    "support_widget": SupportWidgetChannelAdapter(),
 }
 
 

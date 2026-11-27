@@ -568,6 +568,21 @@ ORGANIZATION_PERMISSIONS: tuple[PermissionDefinition, ...] = (
         "manage",
         "Manage workspace security controls, SSO, and access policies.",
     ),
+    # Customer Support Widget
+    PermissionDefinition(
+        "widget.read",
+        "widget",
+        "read",
+        "read",
+        "View customer support widget configuration, allowed domains, and install snippet.",
+    ),
+    PermissionDefinition(
+        "widget.manage",
+        "widget",
+        "manage",
+        "manage",
+        "Configure customer support widget branding, AI behavior, allowed domains, and status.",
+    ),
 )
 
 PERMISSION_BY_KEY: dict[str, PermissionDefinition] = {p.key: p for p in ORGANIZATION_PERMISSIONS}
@@ -646,6 +661,7 @@ SYSTEM_ROLE_TEMPLATES: tuple[SystemRoleDefinition, ...] = (
                 "ai.evaluations.read",
                 "analytics.read",
                 "analytics.export",
+                "widget.read",
             }
         ),
     ),

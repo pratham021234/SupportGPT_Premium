@@ -100,6 +100,11 @@ class Settings(BaseSettings):
     RESEND_VERIFICATION_RATE_LIMIT_WINDOW_SECONDS: int = Field(default=600, ge=30, le=86400)
     PASSWORD_RESET_RATE_LIMIT_MAX_REQUESTS: int = Field(default=5, ge=1, le=50)
     PASSWORD_RESET_RATE_LIMIT_WINDOW_SECONDS: int = Field(default=900, ge=30, le=86400)
+    WIDGET_SESSION_EXPIRE_HOURS: int = Field(default=168, ge=1, le=720)
+    WIDGET_SESSION_RATE_LIMIT_MAX_REQUESTS: int = Field(default=20, ge=1, le=500)
+    WIDGET_SESSION_RATE_LIMIT_WINDOW_SECONDS: int = Field(default=300, ge=10, le=86400)
+    WIDGET_MESSAGE_RATE_LIMIT_MAX_REQUESTS: int = Field(default=30, ge=1, le=500)
+    WIDGET_MESSAGE_RATE_LIMIT_WINDOW_SECONDS: int = Field(default=60, ge=10, le=86400)
 
     # PostgreSQL
     DATABASE_URL: str = (

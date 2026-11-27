@@ -297,5 +297,195 @@ class InboxRealtimeBroker:
                     await redis_pubsub.unsubscribe(_channel_for_org(org_key))
                     await redis_pubsub.aclose()
 
+    async def stream_widget_visitor_events(
+        self,
+        *,
+        organization_id: UUID,
+        visitor_session_id: UUID,
+        conversation_id: UUID,
+        settings: Settings,
+        session_factory: async_sessionmaker[AsyncSession],
+        heartbeat_seconds: float = 15.0,
+        max_events: int | None = None,
+    ) -> AsyncIterator[str]:
+        """Yield SSE events strictly isolated to a verified visitor session and public messages."""
+        from app.models.widget import WidgetVisitorSession
+        from app.repositories.widget_repository import WidgetRepository
+
+        org_key = str(organization_id)
+        conv_key = str(conversation_id)
+        allowed_event_types = frozenset(
+            {
+                "message.created",
+                "conversation.escalated",
+                "conversation.status_changed",
+                "conversation.ticket_created",
+            }
+        )
+
+        local_queue: asyncio.Queue[RealtimeEvent] = asyncio.Queue(maxsize=256)
+        self._local_subscribers[org_key].add(local_queue)
+
+        redis_pubsub = None
+        redis_task: asyncio.Task[None] | None = None
+
+        async def _pump_redis() -> None:
+            nonlocal redis_pubsub
+            client = get_redis() or init_redis(settings)
+            if client is None:
+                return
+            try:
+                redis_pubsub = client.pubsub()
+                await redis_pubsub.subscribe(_channel_for_org(org_key))
+                async for raw_msg in redis_pubsub.listen():
+                    if raw_msg.get("type") != "message":
+                        continue
+                    data = raw_msg.get("data")
+                    if not isinstance(data, str):
+                        continue
+                    parsed = json.loads(data)
+                    ev = RealtimeEvent(**parsed)
+                    with suppress(asyncio.QueueFull):
+                        local_queue.put_nowait(ev)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.warning("widget_realtime_redis_subscribe_error", error=type(exc).__name__)
+
+        transport_info = await self.inspect_transport(settings)
+        if transport_info["transport"] == "sse_redis_pubsub":
+            redis_task = asyncio.create_task(_pump_redis())
+
+        seen_event_ids: set[str] = set()
+        emitted = 0
+        try:
+            init_payload = {
+                "transport": transport_info["transport"],
+                "redis_status": transport_info["redis_status"],
+                "conversation_id": conv_key,
+            }
+            yield f"event: connected\ndata: {json.dumps(init_payload)}\n\n"
+
+            while max_events is None or emitted < max_events:
+                try:
+                    event = await asyncio.wait_for(local_queue.get(), timeout=heartbeat_seconds)
+                except TimeoutError:
+                    yield f": heartbeat {datetime.now(UTC).isoformat()}\n\n"
+                    continue
+
+                if event.event_id in seen_event_ids:
+                    continue
+                seen_event_ids.add(event.event_id)
+                if len(seen_event_ids) > 1000:
+                    seen_event_ids.clear()
+
+                if (
+                    event.organization_id != org_key
+                    or event.visibility != "public"
+                    or event.conversation_id != conv_key
+                    or event.event_type not in allowed_event_types
+                ):
+                    continue
+
+                frame_payload: dict[str, Any] | None = None
+                async with session_factory() as db:
+                    w_repo = WidgetRepository(db)
+                    v_session = await db.get(WidgetVisitorSession, visitor_session_id)
+                    if (
+                        v_session is None
+                        or v_session.organization_id != organization_id
+                        or v_session.status != "active"
+                    ):
+                        break
+                    exp = v_session.expires_at
+                    exp_utc = exp.replace(tzinfo=UTC) if exp.tzinfo is None else exp.astimezone(UTC)
+                    if exp_utc <= datetime.now(UTC):
+                        break
+                    conv = await w_repo.get_visitor_conversation(
+                        organization_id=organization_id,
+                        visitor_session=v_session,
+                        conversation_id=conversation_id,
+                    )
+                    if conv is None:
+                        continue
+
+                    if event.event_type == "message.created":
+                        raw_msg_id = (event.payload or {}).get("message_id")
+                        if not raw_msg_id:
+                            continue
+                        try:
+                            msg_uuid = UUID(str(raw_msg_id))
+                        except ValueError:
+                            continue
+                        msg = await w_repo.get_public_message_for_visitor(
+                            organization_id=organization_id,
+                            conversation_id=conv.id,
+                            message_id=msg_uuid,
+                        )
+                        if msg is None:
+                            continue
+                        agent_names = await w_repo.resolve_agent_display_names(
+                            {msg.sender_user_id} if msg.sender_user_id else set()
+                        )
+                        cfg = await w_repo.get_config_by_org(organization_id)
+                        assistant_label = cfg.display_name if cfg else "Support Assistant"
+                        if msg.sender_type == "agent" and msg.sender_user_id:
+                            sender_label = agent_names.get(msg.sender_user_id, "Support Agent")
+                        elif msg.sender_type == "ai":
+                            sender_label = assistant_label
+                        elif msg.sender_type == "customer":
+                            sender_label = v_session.visitor_name or "You"
+                        else:
+                            sender_label = "Support Desk"
+
+                        meta = dict(msg.message_metadata or {})
+                        frame_payload = {
+                            "event_id": event.event_id,
+                            "event_type": event.event_type,
+                            "conversation_id": conv_key,
+                            "occurred_at": event.occurred_at,
+                            "message": {
+                                "id": str(msg.id),
+                                "conversation_id": conv_key,
+                                "message_sequence": msg.message_sequence,
+                                "sender_type": msg.sender_type,
+                                "sender_label": sender_label,
+                                "body": msg.body,
+                                "created_at": msg.created_at.isoformat(),
+                                "citations": meta.get("citations") or [],
+                                "ai_status": meta.get("ai_status"),
+                                "can_request_human": bool(meta.get("can_request_human", False)),
+                            },
+                        }
+                    else:
+                        frame_payload = {
+                            "event_id": event.event_id,
+                            "event_type": event.event_type,
+                            "conversation_id": conv_key,
+                            "occurred_at": event.occurred_at,
+                            "status": conv.status,
+                            "is_escalated": conv.is_escalated,
+                            "human_participated": conv.human_participated,
+                        }
+
+                if frame_payload is None:
+                    continue
+
+                data_str = json.dumps(frame_payload)
+                yield f"id: {event.event_id}\nevent: {event.event_type}\ndata: {data_str}\n\n"
+                emitted += 1
+        finally:
+            self._local_subscribers[org_key].discard(local_queue)
+            if not self._local_subscribers[org_key]:
+                self._local_subscribers.pop(org_key, None)
+            if redis_task is not None:
+                redis_task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await redis_task
+            if redis_pubsub is not None:
+                with suppress(Exception):
+                    await redis_pubsub.unsubscribe(_channel_for_org(org_key))
+                    await redis_pubsub.aclose()
+
 
 inbox_realtime_broker = InboxRealtimeBroker()

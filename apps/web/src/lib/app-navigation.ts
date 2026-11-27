@@ -314,11 +314,11 @@ export const APP_NAV_GROUPS: readonly AppNavGroup[] = [
     items: [
       {
         key: "widget",
-        label: "Widget",
-        href: "/app/onboarding/widget",
+        label: "Support Widget",
+        href: "/app/settings/widget",
         icon: Code2,
-        availability: "setup",
-        requiredAnyPermissions: ["integrations.manage", "organization.settings.manage"],
+        availability: "live",
+        requiredAnyPermissions: ["widget.read", "widget.manage", "organization.settings.read"],
       },
       {
         key: "installation",

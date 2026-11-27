@@ -100,4 +100,12 @@ Adds per-user unread cursor tracking, persisted AI reply drafts, and AI assistan
 - `conversation_ai_drafts`: Persisted draft lifecycle (`style`, `status`, `suggested_reply`, `edited_reply`, `provider`, `model_name`, `retrieval_log_id`, verified `citations_json`, `retrieved_chunk_ids`, `latency_ms`, `feedback`, `feedback_note`, `inserted_at`, `sent_message_id`, `edited_before_send`) with FK links to conversations, messages, and users.
 - Additive RBAC permissions (`conversations.ai_suggest`, `conversations.ai_citations`) seeded via `INSERT ... ON CONFLICT DO NOTHING` alongside existing `conversations.close`.
 
+## Prompt 10 Additive Schema (`0010_customer_widget_runtime`)
+
+Extends organization widget configuration and adds signed anonymous visitor session tracking on top of `0009_conversation_ai_inbox`:
+
+- `widget_configs` (extended additively with `brand_name`, `welcome_message`, `company_logo_url`, `ai_enabled`, `human_handoff_enabled`, `ticket_escalation_enabled`, `offline_message`, `business_hours_calendar_id` FK -> `business_hours_calendars.id`, `enforce_business_hours`, `selected_collection_ids`, `collect_visitor_name`, `collect_visitor_email`, `require_visitor_email`, and optimistic lock `version`)
+- `widget_visitor_sessions`: Organization- and widget-scoped visitor identity ledger (`public_visitor_id`, unique `token_hash`, `token_version`, `status`, `customer_id`, `last_conversation_id`, `origin_domain`, `visitor_name`, `visitor_email`, masked `ip_prefix`, `user_agent`, `expires_at`, `last_seen_at`, `revoked_at`)
+- Additive RBAC permissions (`widget.read`, `widget.manage`) seeded idempotently for system roles (`owner`, `admin`, and `widget.read` on `support_manager`).
+
 

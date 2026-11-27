@@ -81,4 +81,11 @@ When business modules are added in subsequent phases:
 - **AI Reply Assistant (`/api/v1/conversations/{id}/ai-suggestions*`)**: `GET /ai-suggestions` (`conversations.ai_citations`), rate-limited `POST /ai-suggestions` (`conversations.ai_suggest`), `PATCH /ai-suggestions/{draft_id}` (edit / mark inserted), `POST /ai-suggestions/{draft_id}/feedback` (`helpful` | `not_helpful`), and optional `source_ai_draft_id` attribution on `POST /conversations/{id}/messages`.
 - **Inbox Ticket Sync (`/api/v1/conversations/{id}/tickets*`)**: Adds `POST /conversations/{id}/tickets/link` alongside `GET/POST /tickets`, emitting conversation timeline events and `conversation.ticket_linked` / `conversation.ticket_updated` SSE broadcasts.
 
+## 9. Prompt 10 Customer Support Widget Endpoints
+
+- **Authenticated Admin Configuration (`/api/v1/settings/widget`)**: `GET /settings/widget` (`widget.read`) and CSRF-protected `PUT /settings/widget` (`widget.manage`) manage branding, domain allowlists, non-restricted collection selection, business-hours linkage, and optimistic `expected_version` checks (`409` on stale updates).
+- **Public Customer Widget Runtime (`/api/v1/widget/*`)**:
+  - `GET /widget/bootstrap/{widget_id}` & `POST /widget/sessions` (origin/domain allowlist validated, rate-limited, returns HS256-signed visitor token without exposing admin secrets or internal IDs).
+  - Visitor-session-authenticated endpoints (`X-Widget-Session`, or `session_token` query on EventSource SSE): `GET/POST /widget/conversations`, `GET /widget/conversations/{id}`, `POST /messages`, `POST /handoff`, `POST /ticket`, `POST /close`, and `GET /events`. Returns `404` on foreign/cross-tenant conversation IDs and excludes `visibility == "internal"` notes.
+
 
