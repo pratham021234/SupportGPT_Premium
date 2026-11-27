@@ -22,6 +22,7 @@ export function DashboardKpiGrid({
   foundationKpis,
 }: DashboardKpiGridProps) {
   const [showFormulas, setShowFormulas] = useState(false);
+  const hasLiveSupportKpis = supportKpis.some((kpi) => kpi.data_status === "available");
 
   return (
     <div className="space-y-6">
@@ -84,8 +85,14 @@ export function DashboardKpiGrid({
             <h2 className="text-sm font-semibold tracking-wide uppercase text-slate-500 dark:text-slate-400">
               Canonical Support Performance
             </h2>
-            <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-500/20">
-              Awaiting Inbox Module
+            <span
+              className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold border ${
+                hasLiveSupportKpis
+                  ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/20"
+                  : "bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/20"
+              }`}
+            >
+              {hasLiveSupportKpis ? "Live Inbox Telemetry" : "Awaiting Inbox Module"}
             </span>
           </div>
 

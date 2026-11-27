@@ -5,10 +5,11 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import case, func, select
+from sqlalchemy import Select, and_, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.dashboard_events import AIExecutionEvent, OperationalEvent
+from app.models.inbox import Conversation
 from app.models.knowledge import KnowledgeSource
 from app.models.onboarding import OrganizationOnboarding
 from app.models.onboarding_configs import AIAgentConfig, HumanSupportConfig, WidgetConfig
@@ -27,6 +28,9 @@ class DashboardRepository:
 
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
+
+    async def _scalar_count(self, stmt: Select[int]) -> int:
+        return (await self.session.scalar(stmt)) or 0
 
     async def get_organization(self, organization_id: UUID) -> Organization | None:
         return await self.session.scalar(
@@ -102,7 +106,7 @@ class DashboardRepository:
             .order_by(func.count(func.distinct(OrganizationMembership.id)).desc(), Role.name.asc())
         )
         rows = (await self.session.execute(stmt)).all()
-        return [(str(r[0]), str(r[1]), int(r[2] or 0)) for r in rows]
+        return [(r[0], r[1], r[2] or 0) for r in rows]
 
     async def count_active_pending_invitations(self, organization_id: UUID, now: datetime) -> int:
         stmt = select(func.count(TeamInvitation.id)).where(
@@ -110,7 +114,7 @@ class DashboardRepository:
             TeamInvitation.status == "pending",
             TeamInvitation.expires_at > now,
         )
-        return int((await self.session.scalar(stmt)) or 0)
+        return await self._scalar_count(stmt)
 
     async def get_knowledge_health_aggregates(
         self, organization_id: UUID
@@ -129,8 +133,8 @@ class DashboardRepository:
         status_counts: dict[str, int] = {}
         total_chunks = 0
         for st, cnt, chunks in rows:
-            status_counts[str(st)] = int(cnt or 0)
-            total_chunks += int(chunks or 0)
+            status_counts[st] = cnt or 0
+            total_chunks += chunks or 0
 
         recent_stmt = (
             select(KnowledgeSource)
@@ -177,7 +181,7 @@ class DashboardRepository:
             "failed_or_unavailable": 0,
         }
         for st, cnt, esc, ref in rows:
-            count = int(cnt or 0)
+            count = cnt or 0
             summary["total"] += count
             summary["escalated"] += int(esc or 0)
             summary["refused"] += int(ref or 0)
@@ -223,8 +227,7 @@ class DashboardRepository:
             .order_by(AIExecutionEvent.created_at.asc())
         )
         ai_rows = [
-            (row[0], str(row[1]), bool(row[2]), bool(row[3]))
-            for row in (await self.session.execute(ai_stmt)).all()
+            (row[0], row[1], row[2], row[3]) for row in (await self.session.execute(ai_stmt)).all()
         ]
 
         ks_stmt = (
@@ -283,7 +286,7 @@ class DashboardRepository:
             OperationalEvent.organization_id == organization_id,
             OperationalEvent.category.in_(allowed_categories),
         )
-        return int((await self.session.scalar(stmt)) or 0)
+        return await self._scalar_count(stmt)
 
     async def list_recent_audit_events(
         self,
@@ -303,7 +306,7 @@ class DashboardRepository:
         stmt = select(func.count(RbacAuditEvent.id)).where(
             RbacAuditEvent.organization_id == organization_id
         )
-        return int((await self.session.scalar(stmt)) or 0)
+        return await self._scalar_count(stmt)
 
     async def resolve_user_names(self, user_ids: set[UUID]) -> dict[UUID, str]:
         """Batch-resolve actor full names for feed attribution without N+1 queries."""
@@ -311,4 +314,239 @@ class DashboardRepository:
             return {}
         stmt = select(User.id, User.full_name).where(User.id.in_(list(user_ids)))
         rows = (await self.session.execute(stmt)).all()
-        return {row[0]: str(row[1]) for row in rows}
+        return {row[0]: row[1] for row in rows}
+
+    # ------------------------------------------------------------------
+    # Prompt 6 Live Conversation & Support Aggregations
+    # ------------------------------------------------------------------
+
+    async def count_total_org_conversations(
+        self,
+        organization_id: UUID,
+        *,
+        scoped_to_user_id: UUID | None = None,
+    ) -> int:
+        filters = [Conversation.organization_id == organization_id]
+        if scoped_to_user_id is not None:
+            filters.append(Conversation.assigned_user_id == scoped_to_user_id)
+        return await self._scalar_count(select(func.count(Conversation.id)).where(*filters))
+
+    async def get_conversation_kpi_aggregates(
+        self,
+        organization_id: UUID,
+        *,
+        start_at: datetime,
+        end_at: datetime,
+        scoped_to_user_id: UUID | None = None,
+    ) -> dict[str, int | float | None]:
+        """Compute verified tenant-isolated support KPIs cleanly without SQLite/PG drift."""
+        base = [Conversation.organization_id == organization_id]
+        if scoped_to_user_id is not None:
+            base.append(Conversation.assigned_user_id == scoped_to_user_id)
+
+        total_created = await self._scalar_count(
+            select(func.count(Conversation.id)).where(
+                *base,
+                Conversation.created_at >= start_at,
+                Conversation.created_at <= end_at,
+            )
+        )
+
+        open_current = await self._scalar_count(
+            select(func.count(Conversation.id)).where(
+                *base,
+                Conversation.status.in_(("open", "pending")),
+            )
+        )
+
+        ai_resolved = await self._scalar_count(
+            select(func.count(Conversation.id)).where(
+                *base,
+                Conversation.status == "resolved",
+                Conversation.resolution_type == "ai_verified",
+                Conversation.human_participated.is_(False),
+                Conversation.resolved_at.is_not(None),
+                Conversation.resolved_at >= start_at,
+                Conversation.resolved_at <= end_at,
+            )
+        )
+
+        human_resolved = await self._scalar_count(
+            select(func.count(Conversation.id)).where(
+                *base,
+                Conversation.status == "resolved",
+                Conversation.resolution_type == "human_resolved",
+                Conversation.resolved_at.is_not(None),
+                Conversation.resolved_at >= start_at,
+                Conversation.resolved_at <= end_at,
+            )
+        )
+
+        resolved_total_window = await self._scalar_count(
+            select(func.count(Conversation.id)).where(
+                *base,
+                Conversation.status == "resolved",
+                Conversation.resolution_type.in_(("human_resolved", "ai_verified")),
+                Conversation.resolved_at.is_not(None),
+                Conversation.resolved_at >= start_at,
+                Conversation.resolved_at <= end_at,
+            )
+        )
+
+        escalated_window = await self._scalar_count(
+            select(func.count(Conversation.id)).where(
+                *base,
+                Conversation.is_escalated.is_(True),
+                Conversation.escalated_at.is_not(None),
+                Conversation.escalated_at >= start_at,
+                Conversation.escalated_at <= end_at,
+            )
+        )
+
+        eligible_denominator = await self._scalar_count(
+            select(func.count(func.distinct(Conversation.id))).where(
+                *base,
+                or_(
+                    and_(
+                        Conversation.created_at >= start_at,
+                        Conversation.created_at <= end_at,
+                    ),
+                    and_(
+                        Conversation.resolved_at.is_not(None),
+                        Conversation.resolved_at >= start_at,
+                        Conversation.resolved_at <= end_at,
+                    ),
+                ),
+            )
+        )
+
+        resp_rows = (
+            await self.session.execute(
+                select(
+                    Conversation.first_customer_message_at,
+                    Conversation.first_human_response_at,
+                ).where(
+                    *base,
+                    Conversation.created_at >= start_at,
+                    Conversation.created_at <= end_at,
+                    Conversation.first_customer_message_at.is_not(None),
+                    Conversation.first_human_response_at.is_not(None),
+                )
+            )
+        ).all()
+        elapsed_secs: list[float] = []
+        for cust_at, hum_at in resp_rows:
+            if cust_at is not None and hum_at is not None:
+                diff = (hum_at - cust_at).total_seconds()
+                if diff >= 0:
+                    elapsed_secs.append(diff)
+        avg_first_human_sec: float | None = (
+            round(sum(elapsed_secs) / len(elapsed_secs), 1) if elapsed_secs else None
+        )
+
+        resolution_rate: float | None = (
+            round(min(100.0, (resolved_total_window / eligible_denominator) * 100.0), 1)
+            if eligible_denominator > 0
+            else None
+        )
+
+        return {
+            "total_conversations": total_created,
+            "open_conversations": open_current,
+            "ai_resolved_conversations": ai_resolved,
+            "human_resolved_conversations": human_resolved,
+            "human_escalated_conversations": escalated_window,
+            "avg_first_response_seconds": avg_first_human_sec,
+            "resolution_rate": resolution_rate,
+            "resolution_eligible_count": eligible_denominator,
+        }
+
+    async def list_conversation_trends_and_channels(
+        self,
+        organization_id: UUID,
+        *,
+        start_at: datetime,
+        end_at: datetime,
+        scoped_to_user_id: UUID | None = None,
+    ) -> tuple[list[datetime], list[datetime], dict[str, int]]:
+        base = [Conversation.organization_id == organization_id]
+        if scoped_to_user_id is not None:
+            base.append(Conversation.assigned_user_id == scoped_to_user_id)
+
+        created_dates = list(
+            (
+                await self.session.scalars(
+                    select(Conversation.created_at).where(
+                        *base,
+                        Conversation.created_at >= start_at,
+                        Conversation.created_at <= end_at,
+                    )
+                )
+            ).all()
+        )
+        resolved_dates = [
+            dt
+            for dt in (
+                await self.session.scalars(
+                    select(Conversation.resolved_at).where(
+                        *base,
+                        Conversation.status == "resolved",
+                        Conversation.resolved_at.is_not(None),
+                        Conversation.resolved_at >= start_at,
+                        Conversation.resolved_at <= end_at,
+                    )
+                )
+            ).all()
+            if dt is not None
+        ]
+
+        chan_rows = (
+            await self.session.execute(
+                select(Conversation.channel, func.count(Conversation.id))
+                .where(
+                    *base,
+                    Conversation.created_at >= start_at,
+                    Conversation.created_at <= end_at,
+                )
+                .group_by(Conversation.channel)
+            )
+        ).all()
+        channels = {ch: cnt or 0 for ch, cnt in chan_rows}
+        return created_dates, resolved_dates, channels
+
+    async def get_open_assignment_counts(
+        self,
+        organization_id: UUID,
+        *,
+        actor_user_id: UUID | None = None,
+        self_only: bool = False,
+    ) -> tuple[int, int | None]:
+        """Return `(assigned_open_count, unassigned_open_count_or_none)`."""
+        if self_only and actor_user_id is not None:
+            mine = await self._scalar_count(
+                select(func.count(Conversation.id)).where(
+                    Conversation.organization_id == organization_id,
+                    Conversation.status.in_(("open", "pending")),
+                    Conversation.assigned_user_id == actor_user_id,
+                )
+            )
+            return (mine, None)
+
+        row = (
+            await self.session.execute(
+                select(
+                    func.coalesce(
+                        func.sum(case((Conversation.assigned_user_id.is_not(None), 1), else_=0)),
+                        0,
+                    ),
+                    func.coalesce(
+                        func.sum(case((Conversation.assigned_user_id.is_(None), 1), else_=0)),
+                        0,
+                    ),
+                ).where(
+                    Conversation.organization_id == organization_id,
+                    Conversation.status.in_(("open", "pending")),
+                )
+            )
+        ).one()
+        return (int(row[0] or 0), int(row[1] or 0))

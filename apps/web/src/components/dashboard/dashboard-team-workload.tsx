@@ -17,6 +17,9 @@ export function DashboardTeamWorkload({ teamWorkload }: DashboardTeamWorkloadPro
   const {
     active_members_count,
     pending_invitations_count,
+    assigned_conversations_count,
+    unassigned_conversations_count,
+    inbox_operational,
     role_distribution,
     workload_note,
   } = teamWorkload;
@@ -68,6 +71,24 @@ export function DashboardTeamWorkload({ teamWorkload }: DashboardTeamWorkloadPro
             ))}
           </div>
         </div>
+
+        {/* Live Queue Workload (when Inbox active) */}
+        {inbox_operational && (
+          <div className="grid grid-cols-2 gap-2 mb-4 text-xs">
+            <div className="p-3 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-900/40">
+              <div className="text-[11px] text-slate-600 dark:text-slate-400">Open Assigned</div>
+              <div className="text-lg font-bold text-slate-900 dark:text-white mt-0.5">
+                {assigned_conversations_count ?? 0}
+              </div>
+            </div>
+            <div className="p-3 rounded-xl bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900/40">
+              <div className="text-[11px] text-slate-600 dark:text-slate-400">Unassigned Queue</div>
+              <div className="text-lg font-bold text-slate-900 dark:text-white mt-0.5">
+                {unassigned_conversations_count ?? 0}
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Pending Invites note */}
         <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs mb-4">

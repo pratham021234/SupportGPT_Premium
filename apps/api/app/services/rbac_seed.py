@@ -28,18 +28,10 @@ async def ensure_rbac_seeded(session: AsyncSession) -> Role:
 
     Returns the canonical `Organization Owner` system role template.
     """
-    owner_role_id = deterministic_rbac_id("role", OWNER_ROLE_SLUG)
-    existing_owner = await session.scalar(select(Role).where(Role.id == owner_role_id).limit(1))
-    if existing_owner is not None:
-        return existing_owner
-
-    # 1. Seed organization permissions
-    existing_perm_keys = set((await session.scalars(select(Permission.key))).all())
-    perm_id_by_key: dict[str, Permission] = {}
-    if existing_perm_keys:
-        existing_perms = (await session.scalars(select(Permission))).all()
-        for perm in existing_perms:
-            perm_id_by_key[perm.key] = perm
+    # 1. Ensure all organization permissions exist (supports additive upgrades)
+    existing_perms = list((await session.scalars(select(Permission))).all())
+    perm_id_by_key: dict[str, Permission] = {perm.key: perm for perm in existing_perms}
+    added_any_perm = False
 
     for pdef in ORGANIZATION_PERMISSIONS:
         if pdef.key not in perm_id_by_key:
@@ -53,10 +45,12 @@ async def ensure_rbac_seeded(session: AsyncSession) -> Role:
             )
             session.add(perm)
             perm_id_by_key[pdef.key] = perm
+            added_any_perm = True
 
-    await session.flush()
+    if added_any_perm:
+        await session.flush()
 
-    # 2. Seed system organization role templates
+    # 2. Ensure system organization role templates and their canonical permissions
     existing_system_roles = {
         r.slug: r
         for r in (
@@ -81,8 +75,16 @@ async def ensure_rbac_seeded(session: AsyncSession) -> Role:
             existing_system_roles[rdef.slug] = role
             await session.flush()
 
-            for perm_key in sorted(rdef.permissions):
-                perm = perm_id_by_key[perm_key]
+        existing_rp_ids = set(
+            (
+                await session.scalars(
+                    select(RolePermission.permission_id).where(RolePermission.role_id == role.id)
+                )
+            ).all()
+        )
+        for perm_key in sorted(rdef.permissions):
+            perm = perm_id_by_key[perm_key]
+            if perm.id not in existing_rp_ids:
                 session.add(
                     RolePermission(
                         id=deterministic_rbac_id("role_perm", f"{rdef.slug}:{perm_key}"),
@@ -90,6 +92,7 @@ async def ensure_rbac_seeded(session: AsyncSession) -> Role:
                         permission_id=perm.id,
                     )
                 )
+                existing_rp_ids.add(perm.id)
 
     # 3. Seed platform permissions and roles
     existing_plat_perms = {

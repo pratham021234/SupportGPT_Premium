@@ -202,146 +202,231 @@ def _format_audit_description(action: str, metadata: dict[str, Any] | None) -> s
     return action.replace(".", " ").capitalize() + "."
 
 
-def _build_support_kpis_spec(can_view_metrics: bool) -> list[DashboardKpiMetric]:
+def _format_duration_seconds(seconds: float) -> str:
+    sec = int(round(seconds))
+    if sec < 60:
+        return f"{sec}s"
+    mins, rem = divmod(sec, 60)
+    if mins < 60:
+        return f"{mins}m {rem}s"
+    hrs, rem_m = divmod(mins, 60)
+    return f"{hrs}h {rem_m}m"
+
+
+def _build_support_kpis_spec(
+    can_view_metrics: bool,
+    stats: dict[str, int | float | None] | None = None,
+) -> list[DashboardKpiMetric]:
     if not can_view_metrics:
         return []
+
+    tot = int(stats["total_conversations"] or 0) if stats is not None else None
+    opn = int(stats["open_conversations"] or 0) if stats is not None else None
+    ai_res = int(stats["ai_resolved_conversations"] or 0) if stats is not None else None
+    hum_res = int(stats["human_resolved_conversations"] or 0) if stats is not None else None
+    esc = int(stats["human_escalated_conversations"] or 0) if stats is not None else None
+    avg_frt = stats["avg_first_response_seconds"] if stats is not None else None
+    res_rate = stats["resolution_rate"] if stats is not None else None
+    has_convs = stats is not None
+
+    specs: list[tuple[dict[str, Any], float | int | None, str | None, str | None]] = [
+        (
+            {
+                "key": "total_conversations",
+                "label": "Total Conversations",
+                "unit": "conversations",
+                "window_type": "period",
+                "formula": "COUNT(DISTINCT conversations.id) created within [start_at, end_at]",
+                "data_source": "conversations",
+                "empty_behavior": (
+                    "Unavailable before first conversation; 0 for empty windows once active."
+                ),
+                "detail_href": "/app/inbox",
+            },
+            tot,
+            str(tot) if tot is not None else None,
+            None if has_convs else "No customer conversations recorded in this workspace yet.",
+        ),
+        (
+            {
+                "key": "open_conversations",
+                "label": "Open Conversations",
+                "unit": "conversations",
+                "window_type": "current_state",
+                "formula": "COUNT(conversations.id) WHERE status IN ('open', 'pending')",
+                "data_source": "conversations",
+                "empty_behavior": (
+                    "Unavailable before first conversation; 0 when no open threads exist."
+                ),
+                "detail_href": "/app/inbox?queue=open",
+            },
+            opn,
+            str(opn) if opn is not None else None,
+            None if has_convs else "No customer conversations recorded in this workspace yet.",
+        ),
+        (
+            {
+                "key": "ai_resolved_conversations",
+                "label": "AI-Resolved Conversations",
+                "unit": "conversations",
+                "window_type": "period",
+                "formula": (
+                    "COUNT(DISTINCT conversations.id) WHERE status = 'resolved' "
+                    "AND resolution_type = 'ai_verified' AND human_participated = false "
+                    "AND resolved_at IN window"
+                ),
+                "data_source": "conversations",
+                "empty_behavior": (
+                    "Excludes onboarding test runs; never infers resolution from AI message alone."
+                ),
+                "detail_href": "/app/inbox?queue=ai_handled",
+            },
+            ai_res,
+            str(ai_res) if ai_res is not None else None,
+            (
+                None
+                if has_convs
+                else "Verified customer AI resolution outcomes await persisted conversations."
+            ),
+        ),
+        (
+            {
+                "key": "human_resolved_conversations",
+                "label": "Human-Resolved Conversations",
+                "unit": "conversations",
+                "window_type": "period",
+                "formula": (
+                    "COUNT(DISTINCT conversations.id) WHERE status = 'resolved' "
+                    "AND resolution_type = 'human_resolved' AND resolved_at IN window"
+                ),
+                "data_source": "conversations",
+                "empty_behavior": "0 when zero human-resolved threads closed inside window.",
+                "detail_href": "/app/inbox?queue=resolved",
+            },
+            hum_res,
+            str(hum_res) if hum_res is not None else None,
+            None if has_convs else "No customer conversations recorded in this workspace yet.",
+        ),
+        (
+            {
+                "key": "human_escalated_conversations",
+                "label": "Human-Escalated Conversations",
+                "unit": "conversations",
+                "window_type": "period",
+                "formula": (
+                    "COUNT(DISTINCT conversations.id) WHERE is_escalated = true "
+                    "AND escalated_at IN [start_at, end_at]"
+                ),
+                "data_source": "conversations",
+                "empty_behavior": (
+                    "Tracks customer thread escalations once Inbox conversations exist."
+                ),
+                "detail_href": "/app/inbox?queue=escalated",
+            },
+            esc,
+            str(esc) if esc is not None else None,
+            (
+                None
+                if has_convs
+                else "Customer handoff escalation records await persisted conversations."
+            ),
+        ),
+        (
+            {
+                "key": "avg_first_response_seconds",
+                "label": "Avg First Human Response",
+                "unit": "seconds",
+                "window_type": "period",
+                "formula": (
+                    "AVG(EXTRACT(EPOCH FROM (first_human_response_at - first_customer_message_at)))"
+                ),
+                "data_source": "conversations + conversation_messages",
+                "empty_behavior": (
+                    "Measures first qualifying human reply; excludes internal notes and AI runs."
+                ),
+                "detail_href": None,
+            },
+            avg_frt,
+            _format_duration_seconds(float(avg_frt)) if avg_frt is not None else None,
+            (
+                None
+                if avg_frt is not None
+                else "No customer conversations in window received a qualifying human agent reply."
+            ),
+        ),
+        (
+            {
+                "key": "csat_score",
+                "label": "Customer Satisfaction (CSAT)",
+                "unit": "percent",
+                "window_type": "period",
+                "formula": "(COUNT(rating >= 4) / NULLIF(COUNT(*), 0)) * 100",
+                "data_source": "csat_ratings (pending Feedback module)",
+                "empty_behavior": "Never fabricates 100% or 0% when zero ratings are submitted.",
+                "detail_href": None,
+            },
+            None,
+            None,
+            "No CSAT ratings exist until post-conversation feedback collection is active.",
+        ),
+        (
+            {
+                "key": "resolution_rate",
+                "label": "Resolution Rate",
+                "unit": "percent",
+                "window_type": "period",
+                "formula": (
+                    "(COUNT(status = 'resolved' AND resolved_at IN window) / "
+                    "NULLIF(COUNT(created_at IN window OR resolved_at IN window), 0)) * 100"
+                ),
+                "data_source": "conversations",
+                "empty_behavior": "Reports unavailable cleanly when eligible denominator is zero.",
+                "detail_href": None,
+            },
+            res_rate,
+            f"{res_rate}%" if res_rate is not None else None,
+            (
+                None
+                if res_rate is not None
+                else "Zero eligible conversations created or resolved inside this window."
+            ),
+        ),
+        (
+            {
+                "key": "sla_breach_count",
+                "label": "SLA Breaches",
+                "unit": "breaches",
+                "window_type": "period",
+                "formula": "COUNT(sla_breach_events.id) WHERE breached_at IN [start_at, end_at]",
+                "data_source": "sla_policies + sla_breach_events (pending SLA module)",
+                "empty_behavior": (
+                    "Explicitly reports unavailable rather than zero before SLA rules exist."
+                ),
+                "detail_href": None,
+            },
+            None,
+            None,
+            "SLA policy rules and breach timers are not yet instrumented.",
+        ),
+    ]
+
     return [
         DashboardKpiMetric(
-            key="total_conversations",
-            label="Total Conversations",
+            key=meta["key"],
+            label=meta["label"],
             category="support_operations",
-            value=None,
-            formatted_value=None,
-            unit="conversations",
-            data_status="unavailable",
-            availability_reason="Support Inbox conversation storage is not yet implemented.",
-            window_type="period",
-            formula="COUNT(DISTINCT conversations.id) created within [start_at, end_at]",
-            data_source="conversations (pending Inbox module)",
-            empty_behavior=(
-                "Returns 0 when inbox is active with zero threads; null while uninstrumented."
-            ),
-            detail_href=None,
-        ),
-        DashboardKpiMetric(
-            key="open_conversations",
-            label="Open Conversations",
-            category="support_operations",
-            value=None,
-            formatted_value=None,
-            unit="conversations",
-            data_status="unavailable",
-            availability_reason="Active inbox queue status lifecycle is not yet implemented.",
-            window_type="current_state",
-            formula="COUNT(conversations.id) WHERE status IN ('open', 'pending_human', 'assigned')",
-            data_source="conversations (pending Inbox module)",
-            empty_behavior=(
-                "Returns 0 when no open customer threads exist; null while uninstrumented."
-            ),
-            detail_href=None,
-        ),
-        DashboardKpiMetric(
-            key="ai_resolved_conversations",
-            label="AI-Resolved Conversations",
-            category="support_operations",
-            value=None,
-            formatted_value=None,
-            unit="conversations",
-            data_status="unavailable",
-            availability_reason="Verified customer AI resolution outcomes await the Support Inbox.",
-            window_type="period",
-            formula=(
-                "COUNT(DISTINCT conversations.id) WHERE resolution_type = 'ai_verified' "
-                "AND resolved_at IN window AND no human intervention occurred"
-            ),
-            data_source="conversations + ai_execution_events (pending Inbox module)",
-            empty_behavior="Excludes onboarding test runs; never infers resolution from HTTP 200.",
-            detail_href=None,
-        ),
-        DashboardKpiMetric(
-            key="human_escalated_conversations",
-            label="Human-Escalated Conversations",
-            category="support_operations",
-            value=None,
-            formatted_value=None,
-            unit="conversations",
-            data_status="unavailable",
-            availability_reason="Customer handoff escalation records await the Support Inbox.",
-            window_type="period",
-            formula="COUNT(DISTINCT conversation_id) FROM escalation_events IN [start_at, end_at]",
-            data_source="conversations + escalation_events (pending Inbox module)",
-            empty_behavior="Tracks customer thread escalations only once live Inbox is active.",
-            detail_href=None,
-        ),
-        DashboardKpiMetric(
-            key="avg_first_response_seconds",
-            label="Avg First Response Time",
-            category="support_operations",
-            value=None,
-            formatted_value=None,
-            unit="seconds",
-            data_status="unavailable",
-            availability_reason="Requires public message timestamps on customer conversations.",
-            window_type="period",
-            formula="AVG(first_qualifying_reply_at - first_customer_message_at)",
-            data_source="conversations + conversation_messages (pending Inbox module)",
-            empty_behavior=(
-                "Excludes threads without a qualifying public reply; preserves reopen baseline."
-            ),
-            detail_href=None,
-        ),
-        DashboardKpiMetric(
-            key="csat_score",
-            label="Customer Satisfaction (CSAT)",
-            category="support_operations",
-            value=None,
-            formatted_value=None,
-            unit="percent",
-            data_status="unavailable",
-            availability_reason=(
-                "No CSAT ratings exist until post-conversation feedback collection is active."
-            ),
-            window_type="period",
-            formula="(COUNT(rating >= 4) / NULLIF(COUNT(*), 0)) * 100",
-            data_source="csat_ratings (pending Feedback module)",
-            empty_behavior="Never fabricates 100% or 0% when zero customer ratings are submitted.",
-            detail_href=None,
-        ),
-        DashboardKpiMetric(
-            key="resolution_rate",
-            label="Resolution Rate",
-            category="support_operations",
-            value=None,
-            formatted_value=None,
-            unit="percent",
-            data_status="unavailable",
-            availability_reason="Requires eligible closed conversation numerator and denominator.",
-            window_type="period",
-            formula=(
-                "(COUNT(outcome = 'resolved') / "
-                "NULLIF(COUNT(resolution_eligible = true AND closed_at IN window), 0)) * 100"
-            ),
-            data_source="conversations (pending Inbox module)",
-            empty_behavior="Returns unavailable when eligible closed thread denominator is zero.",
-            detail_href=None,
-        ),
-        DashboardKpiMetric(
-            key="sla_breach_count",
-            label="SLA Breaches",
-            category="support_operations",
-            value=None,
-            formatted_value=None,
-            unit="breaches",
-            data_status="unavailable",
-            availability_reason="SLA policy rules and breach timers are not yet instrumented.",
-            window_type="period",
-            formula="COUNT(sla_breach_events.id) WHERE breached_at IN [start_at, end_at]",
-            data_source="sla_policies + sla_breach_events (pending SLA module)",
-            empty_behavior=(
-                "Explicitly reports unavailable rather than zero before SLA rules exist."
-            ),
-            detail_href=None,
-        ),
+            value=val,
+            formatted_value=fmt,
+            unit=meta["unit"],
+            data_status="available" if val is not None else "unavailable",
+            availability_reason=reason,
+            window_type=meta["window_type"],
+            formula=meta["formula"],
+            data_source=meta["data_source"],
+            empty_behavior=meta["empty_behavior"],
+            detail_href=meta["detail_href"],
+        )
+        for meta, val, fmt, reason in specs
     ]
 
 
@@ -382,6 +467,36 @@ class DashboardService:
             can_create_knowledge=self._authz.has_permission(perms, "knowledge.create"),
         )
 
+    def _scoped_user_for_conversations(self, tenant: TenantContext) -> UUID | None:
+        if self._authz.has_any_permission(
+            tenant.permissions, ("conversations.read_all", "analytics.read")
+        ):
+            return None
+        return tenant.actor_id
+
+    async def _build_support_kpis_for_tenant(
+        self,
+        *,
+        tenant: TenantContext,
+        window: ReportingWindowSchema,
+        can_view: bool,
+    ) -> list[DashboardKpiMetric]:
+        if not can_view:
+            return []
+        scoped_uid = self._scoped_user_for_conversations(tenant)
+        total_org_convs = await self._repo.count_total_org_conversations(
+            tenant.organization_id, scoped_to_user_id=scoped_uid
+        )
+        if total_org_convs == 0:
+            return _build_support_kpis_spec(True, None)
+        stats = await self._repo.get_conversation_kpi_aggregates(
+            tenant.organization_id,
+            start_at=window.start_at,
+            end_at=window.end_at,
+            scoped_to_user_id=scoped_uid,
+        )
+        return _build_support_kpis_spec(True, stats)
+
     async def get_metrics(
         self,
         *,
@@ -420,13 +535,16 @@ class DashboardService:
         foundation_kpis = await self._build_foundation_kpis(
             tenant=tenant, window=window, now=now, caps=caps
         )
+        support_kpis = await self._build_support_kpis_for_tenant(
+            tenant=tenant, window=window, can_view=True
+        )
         resp = DashboardMetricsResponse(
             organization_id=tenant.organization_id,
             window=window,
             generated_at=now,
             cache_hit=False,
             redis_cache_status=cache_status,
-            support_kpis=_build_support_kpis_spec(True),
+            support_kpis=support_kpis,
             foundation_kpis=foundation_kpis,
         )
         cache_status = await write_cached_json(
@@ -572,6 +690,25 @@ class DashboardService:
         )
 
         can_knowledge = self._authz.has_permission(tenant.permissions, "knowledge.read")
+        scoped_uid = self._scoped_user_for_conversations(tenant)
+        total_org_convs = await self._repo.count_total_org_conversations(
+            tenant.organization_id, scoped_to_user_id=scoped_uid
+        )
+        conv_created_dates: list[datetime] = []
+        conv_resolved_dates: list[datetime] = []
+        channel_dist: dict[str, int] = {}
+        if total_org_convs > 0:
+            (
+                conv_created_dates,
+                conv_resolved_dates,
+                channel_dist,
+            ) = await self._repo.list_conversation_trends_and_channels(
+                tenant.organization_id,
+                start_at=window.start_at,
+                end_at=window.end_at,
+                scoped_to_user_id=scoped_uid,
+            )
+
         buckets_order, buckets = _init_time_buckets(window)
 
         for created_at, ev_status, escalated, refused in ai_rows:
@@ -600,10 +737,22 @@ class DashboardService:
             if key in buckets:
                 buckets[key]["operational_events"] += 1
 
+        for dt in conv_created_dates:
+            key = _bucket_key(_ensure_utc(dt), window.bucket_granularity)
+            if key in buckets:
+                buckets[key]["conversations_created"] += 1
+
+        for dt in conv_resolved_dates:
+            key = _bucket_key(_ensure_utc(dt), window.bucket_granularity)
+            if key in buckets:
+                buckets[key]["conversations_resolved"] += 1
+
         series = [
             TrendBucketPoint(
                 bucket=key,
                 label=buckets[key]["label"],
+                conversations_created=buckets[key]["conversations_created"],
+                conversations_resolved=buckets[key]["conversations_resolved"],
                 ai_runs=buckets[key]["ai_runs"],
                 ai_succeeded=buckets[key]["ai_succeeded"],
                 ai_escalated=buckets[key]["ai_escalated"],
@@ -616,6 +765,8 @@ class DashboardService:
         ]
 
         totals = {
+            "conversations_created": sum(s.conversations_created for s in series),
+            "conversations_resolved": sum(s.conversations_resolved for s in series),
             "ai_runs": sum(s.ai_runs for s in series),
             "ai_succeeded": sum(s.ai_succeeded for s in series),
             "ai_escalated": sum(s.ai_escalated for s in series),
@@ -625,17 +776,23 @@ class DashboardService:
             "operational_events": sum(s.operational_events for s in series),
         }
 
+        convs_ready = total_org_convs > 0
         return DashboardTrendsResponse(
             organization_id=tenant.organization_id,
             window=window,
             generated_at=now,
-            support_conversations_available=False,
+            support_conversations_available=convs_ready,
             support_conversations_message=(
-                "Customer conversation volume, channel distribution, and human-vs-AI resolution "
-                "trends will populate automatically once the Support Inbox module becomes active."
+                "Live conversation volume and resolution trends reflect Support Inbox records."
+                if convs_ready
+                else (
+                    "Conversation volume, channel mix, and resolution trends appear as "
+                    "threads arrive."
+                )
             ),
             series=series,
             totals_in_window=totals,
+            channel_distribution=channel_dist,
         )
 
     async def get_knowledge_health(
@@ -764,7 +921,22 @@ class DashboardService:
             raise AuthorizationError("Missing permission to view team operational workload.")
 
         now = datetime.now(UTC)
+        total_org_convs = await self._repo.count_total_org_conversations(
+            tenant.organization_id,
+            scoped_to_user_id=None if can_org else tenant.actor_id,
+        )
+        inbox_live = total_org_convs > 0
+
         if not can_org:
+            assigned_mine, _ = (
+                await self._repo.get_open_assignment_counts(
+                    tenant.organization_id,
+                    actor_user_id=tenant.actor_id,
+                    self_only=True,
+                )
+                if inbox_live
+                else (None, None)
+            )
             return DashboardTeamWorkloadResponse(
                 organization_id=tenant.organization_id,
                 generated_at=now,
@@ -774,13 +946,17 @@ class DashboardService:
                 support_agents_count=None,
                 support_managers_count=None,
                 pending_invitations_count=None,
-                assigned_conversations_count=None,
+                assigned_conversations_count=assigned_mine,
                 unassigned_conversations_count=None,
                 role_distribution=[],
-                inbox_operational=False,
+                inbox_operational=inbox_live,
                 workload_note=(
-                    "Personal queue metrics require the upcoming Support Inbox assignment engine. "
-                    "Organization-wide directory visibility requires members.read."
+                    (
+                        "Showing your active queue count; org directory visibility requires "
+                        "members.read."
+                    )
+                    if inbox_live
+                    else "Personal queue metrics activate automatically once threads are assigned."
                 ),
             )
 
@@ -798,6 +974,11 @@ class DashboardService:
             if can_view_invites
             else None
         )
+        assigned_count, unassigned_count = (
+            await self._repo.get_open_assignment_counts(tenant.organization_id)
+            if inbox_live
+            else (None, None)
+        )
 
         return DashboardTeamWorkloadResponse(
             organization_id=tenant.organization_id,
@@ -808,16 +989,20 @@ class DashboardService:
             support_agents_count=by_slug.get("support_agent", 0),
             support_managers_count=by_slug.get("support_manager", 0),
             pending_invitations_count=pending_invites,
-            assigned_conversations_count=None,
-            unassigned_conversations_count=None,
+            assigned_conversations_count=assigned_count,
+            unassigned_conversations_count=unassigned_count,
             role_distribution=[
                 TeamRoleWorkloadCount(role_slug=slug, role_name=name, member_count=cnt)
                 for slug, name, cnt in dist_rows
             ],
-            inbox_operational=False,
+            inbox_operational=inbox_live,
             workload_note=(
-                "Live conversation assignment counts activate once the Support Inbox queue "
-                "module is implemented; team capacity reflects active RBAC memberships."
+                "Active conversation queue assignments paired with RBAC team staffing."
+                if inbox_live
+                else (
+                    "Assignment counts activate automatically once conversations exist in "
+                    "workspace."
+                )
             ),
         )
 
@@ -937,7 +1122,9 @@ class DashboardService:
             perms, ("ai.configure", "ai.playground.use", "ai.evaluations.read", "analytics.read")
         ):
             cats.append("ai")
-        if self._authz.has_any_permission(perms, ("conversations.read", "conversations.read_all")):
+        if self._authz.has_any_permission(
+            perms, ("conversations.read", "conversations.read_all", "conversations.read_assigned")
+        ):
             cats.append("support")
         return tuple(dict.fromkeys(cats))
 
@@ -1026,6 +1213,9 @@ class DashboardService:
             await self.get_team_workload(tenant=tenant) if caps.can_view_team_workload else None
         )
         recent_activity = await self.get_activity(tenant=tenant, limit=10, offset=0)
+        support_kpis = await self._build_support_kpis_for_tenant(
+            tenant=tenant, window=window, can_view=caps.can_view_metrics
+        )
 
         overview = DashboardOverviewResponse(
             context=context_info,
@@ -1034,7 +1224,7 @@ class DashboardService:
             generated_at=now,
             cache_hit=False,
             redis_cache_status=cache_status,
-            support_kpis=_build_support_kpis_spec(caps.can_view_metrics),
+            support_kpis=support_kpis,
             foundation_kpis=foundation_kpis,
             trends=trends,
             ai_health=ai_health,
@@ -1070,6 +1260,8 @@ def _init_time_buckets(
                 order.append(key)
                 data[key] = {
                     "label": cursor.strftime("%H:%M"),
+                    "conversations_created": 0,
+                    "conversations_resolved": 0,
                     "ai_runs": 0,
                     "ai_succeeded": 0,
                     "ai_escalated": 0,
@@ -1088,6 +1280,8 @@ def _init_time_buckets(
                 order.append(key)
                 data[key] = {
                     "label": cursor.strftime("%b %d"),
+                    "conversations_created": 0,
+                    "conversations_resolved": 0,
                     "ai_runs": 0,
                     "ai_succeeded": 0,
                     "ai_escalated": 0,

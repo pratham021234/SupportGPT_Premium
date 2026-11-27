@@ -69,6 +69,8 @@ export interface DashboardMetricsResponse {
 export interface TrendBucketPoint {
   bucket: string;
   label: string;
+  conversations_created?: number;
+  conversations_resolved?: number;
   ai_runs: number;
   ai_succeeded: number;
   ai_escalated: number;
@@ -86,6 +88,7 @@ export interface DashboardTrendsResponse {
   support_conversations_message: string;
   series: TrendBucketPoint[];
   totals_in_window: Record<string, number>;
+  channel_distribution?: Record<string, number>;
 }
 
 export interface DashboardActivityItem {

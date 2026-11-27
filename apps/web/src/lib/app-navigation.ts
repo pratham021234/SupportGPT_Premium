@@ -95,9 +95,9 @@ export const APP_NAV_GROUPS: readonly AppNavGroup[] = [
       {
         key: "inbox",
         label: "Inbox",
+        href: "/app/inbox",
         icon: Inbox,
-        availability: "planned",
-        plannedPhaseNote: "Support Inbox phase",
+        availability: "live",
         requiredAnyPermissions: [
           "conversations.read",
           "conversations.read_all",
@@ -115,10 +115,10 @@ export const APP_NAV_GROUPS: readonly AppNavGroup[] = [
       {
         key: "customers",
         label: "Customers",
+        href: "/app/customers",
         icon: Users,
-        availability: "planned",
-        plannedPhaseNote: "Customer CRM phase",
-        requiredAnyPermissions: ["customers.read"],
+        availability: "live",
+        requiredAnyPermissions: ["customers.read", "customers.read_all"],
       },
     ],
   },

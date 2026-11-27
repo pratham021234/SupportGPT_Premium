@@ -55,3 +55,11 @@ When business modules are added in subsequent phases:
 - Use Pydantic v2 schemas with explicit response models (`response_model=...`).
 - Use cursor or structured offset pagination envelopes (`items`, `total`, `next_cursor`) consistently across list endpoints.
 - Never accept `organization_id` as an unverified authorization override from request headers or payloads.
+
+## 5. Prompt 6 Endpoints, Idempotency & Concurrency
+
+- **Idempotency**: `POST /api/v1/conversations/{id}/messages`, `/notes`, `/conversations`, and `/channels/{channel}/inbound` accept `Idempotency-Key` headers (or `idempotency_key` body fields) to prevent duplicate message creation on retries.
+- **Optimistic Concurrency**: Conversation mutations (`PATCH /conversations/{id}`, `/assign`, `/unassign`, `/resolve`, `/reopen`, `/escalate`) and `PATCH /customers/{id}` accept `expected_version` and return `409 Conflict` on stale updates.
+- **Channel Ingestion Boundary**: `/api/v1/channels/{channel}/inbound` accepts only genuinely operational channels (`workspace_inbox`, `api_inbound`); planned channels (`web_widget`, `email`, `whatsapp`, `slack`) reject cleanly with `400 invalid_channel`.
+- **CSV Export**: `GET /api/v1/customers/export` streams `text/csv` protected by `customers.export` and spreadsheet formula escaping.
+

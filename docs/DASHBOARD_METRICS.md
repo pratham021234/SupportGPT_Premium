@@ -110,3 +110,14 @@ These metrics query genuine persisted PostgreSQL/SQLAlchemy models scoped strict
 - Supported presets: `24h`, `7d` (default), `30d`, `90d`, `custom`.
 - For `custom`, both `start_date` and `end_date` (`YYYY-MM-DD`) are required, `start_date <= end_date`, and span cannot exceed 366 days (`400 invalid_reporting_period` otherwise).
 - When Redis is configured and reachable, `/api/v1/dashboard/overview` and `/metrics` optionally cache serialized payloads under `dashboard:v1:{organization_id}:{endpoint}:{period_key}:{permission_fingerprint}` for 45 seconds. Permission fingerprints ensure an agent's cached payload is never confused with an owner's or another tenant's cache, and `refresh=true` bypasses cache reads cleanly. When Redis is unavailable, dashboard queries execute cleanly against PostgreSQL and report `redis_cache_status = "unavailable"` or `"not_configured"`.
+
+---
+
+## 5. Prompt 6 Live Support Telemetry Transition
+
+Once persisted Inbox records exist (`COUNT(conversations.id) > 0` for the caller's scope):
+- **Activated Support KPIs (`data_status = "available"`)**: `total_conversations`, `open_conversations`, `ai_resolved_conversations` (`status = 'resolved' AND resolution_type = 'ai_verified' AND human_participated = false`), `human_resolved_conversations`, `human_escalated_conversations`, `avg_first_response_seconds` (`AVG(first_human_response_at - first_customer_message_at)` excluding internal notes/AI replies), and `resolution_rate`.
+- **Cache Epoch Invalidation**: Conversation writes increment `dashboard:v1:orgver:{organization_id}` so cached KPI/overview payloads stay fresh without scanning keys.
+- **Unchanged Honest Boundaries**: Empty organizations still report `unavailable`, and `csat_score` + `sla_breach_count` remain `unavailable` until CSAT/SLA modules are implemented.
+- **Trends & Workload**: `trends.channel_distribution` and `trends.series[].conversations_created` / `conversations_resolved` activate automatically, alongside `team_workload.assigned_conversations_count` & `unassigned_conversations_count`.
+

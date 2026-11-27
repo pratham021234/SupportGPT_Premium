@@ -82,6 +82,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "Authorization",
             "Content-Type",
             "X-Request-ID",
+            "X-Organization-Id",
+            "Idempotency-Key",
             resolved_settings.CSRF_HEADER_NAME,
         ],
         expose_headers=["X-Request-ID", resolved_settings.CSRF_HEADER_NAME],

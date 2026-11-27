@@ -60,6 +60,26 @@ import type {
   RolesListResponse,
   UpdateCustomRolePayload,
 } from "@/types/rbac";
+import type {
+  ConversationCreatePayload,
+  ConversationDetailResponse,
+  ConversationFiltersMetadataResponse,
+  ConversationListResponse,
+  ConversationMessageItem,
+  ConversationMessagesListResponse,
+  ConversationPriority,
+  ConversationQueuesResponse,
+  ConversationTagItem,
+  ConversationTagsListResponse,
+  CustomerActivityListResponse,
+  CustomerCreatePayload,
+  CustomerListResponse,
+  CustomerSummary,
+  CustomerUpdatePayload,
+  InboxQueueKey,
+  RealtimeStatusResponse,
+  ResolutionType,
+} from "@/types/inbox";
 
 export class ApiClientError extends Error {
   readonly status: number;
@@ -830,6 +850,392 @@ export function fetchDashboardTeamWorkload(
   });
 }
 
+// ---------------------------------------------------------------------------
+// Enterprise Support Inbox & Conversations (Prompt 6)
+// ---------------------------------------------------------------------------
+
+export function fetchConversations(
+  params: {
+    queue?: InboxQueueKey;
+    status?: string;
+    priority?: string;
+    channel?: string;
+    assigned_to?: string;
+    tag_id?: string;
+    customer_id?: string;
+    search?: string;
+    sort?: string;
+    limit?: number;
+    offset?: number;
+  } = {},
+  signal?: AbortSignal,
+): Promise<ConversationListResponse> {
+  const qs = new URLSearchParams();
+  if (params.queue) qs.set("queue", params.queue);
+  if (params.status) qs.set("status", params.status);
+  if (params.priority) qs.set("priority", params.priority);
+  if (params.channel) qs.set("channel", params.channel);
+  if (params.assigned_to) qs.set("assigned_to", params.assigned_to);
+  if (params.tag_id) qs.set("tag_id", params.tag_id);
+  if (params.customer_id) qs.set("customer_id", params.customer_id);
+  if (params.search) qs.set("search", params.search);
+  if (params.sort) qs.set("sort", params.sort);
+  if (params.limit !== undefined) qs.set("limit", String(params.limit));
+  if (params.offset !== undefined) qs.set("offset", String(params.offset));
+  const query = qs.toString();
+  return apiFetch<ConversationListResponse>(`/api/v1/conversations${query ? `?${query}` : ""}`, {
+    method: "GET",
+    signal,
+  });
+}
+
+export function fetchConversationQueues(
+  signal?: AbortSignal,
+): Promise<ConversationQueuesResponse> {
+  return apiFetch<ConversationQueuesResponse>("/api/v1/conversations/queues", {
+    method: "GET",
+    signal,
+  });
+}
+
+export function fetchConversationFilters(
+  signal?: AbortSignal,
+): Promise<ConversationFiltersMetadataResponse> {
+  return apiFetch<ConversationFiltersMetadataResponse>("/api/v1/conversations/filters", {
+    method: "GET",
+    signal,
+  });
+}
+
+export function fetchConversationDetail(
+  conversationId: string,
+  signal?: AbortSignal,
+): Promise<ConversationDetailResponse> {
+  return apiFetch<ConversationDetailResponse>(`/api/v1/conversations/${conversationId}`, {
+    method: "GET",
+    signal,
+  });
+}
+
+export function fetchConversationMessages(
+  conversationId: string,
+  params: { limit?: number; offset?: number } = {},
+  signal?: AbortSignal,
+): Promise<ConversationMessagesListResponse> {
+  const qs = new URLSearchParams();
+  if (params.limit !== undefined) qs.set("limit", String(params.limit));
+  if (params.offset !== undefined) qs.set("offset", String(params.offset));
+  const q = qs.toString();
+  return apiFetch<ConversationMessagesListResponse>(
+    `/api/v1/conversations/${conversationId}/messages${q ? `?${q}` : ""}`,
+    { method: "GET", signal },
+  );
+}
+
+export async function createConversation(
+  payload: ConversationCreatePayload,
+  idempotencyKey?: string,
+): Promise<ConversationDetailResponse> {
+  await ensureCsrfToken();
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
+  return apiFetch<ConversationDetailResponse>("/api/v1/conversations", {
+    method: "POST",
+    includeCsrf: true,
+    headers,
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function sendConversationReply(
+  conversationId: string,
+  payload: { body: string; content_format?: "plain_text" | "markdown"; idempotency_key?: string },
+): Promise<ConversationMessageItem> {
+  await ensureCsrfToken();
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (payload.idempotency_key) headers["Idempotency-Key"] = payload.idempotency_key;
+  return apiFetch<ConversationMessageItem>(`/api/v1/conversations/${conversationId}/messages`, {
+    method: "POST",
+    includeCsrf: true,
+    headers,
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function addConversationInternalNote(
+  conversationId: string,
+  payload: { body: string; content_format?: "plain_text" | "markdown"; idempotency_key?: string },
+): Promise<ConversationMessageItem> {
+  await ensureCsrfToken();
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (payload.idempotency_key) headers["Idempotency-Key"] = payload.idempotency_key;
+  return apiFetch<ConversationMessageItem>(`/api/v1/conversations/${conversationId}/notes`, {
+    method: "POST",
+    includeCsrf: true,
+    headers,
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function assignConversation(
+  conversationId: string,
+  payload: {
+    assigned_user_id?: string | null;
+    assigned_role_id?: string | null;
+    reason?: string | null;
+    expected_version?: number;
+  },
+): Promise<ConversationDetailResponse> {
+  await ensureCsrfToken();
+  return apiFetch<ConversationDetailResponse>(`/api/v1/conversations/${conversationId}/assign`, {
+    method: "POST",
+    includeCsrf: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function unassignConversation(
+  conversationId: string,
+  payload: {
+    unassign_user?: boolean;
+    unassign_team?: boolean;
+    reason?: string | null;
+    expected_version?: number;
+  } = { unassign_user: true, unassign_team: false },
+): Promise<ConversationDetailResponse> {
+  await ensureCsrfToken();
+  return apiFetch<ConversationDetailResponse>(`/api/v1/conversations/${conversationId}/unassign`, {
+    method: "POST",
+    includeCsrf: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateConversation(
+  conversationId: string,
+  payload: {
+    subject?: string | null;
+    status?: "open" | "pending";
+    priority?: ConversationPriority;
+    expected_version?: number;
+  },
+): Promise<ConversationDetailResponse> {
+  await ensureCsrfToken();
+  return apiFetch<ConversationDetailResponse>(`/api/v1/conversations/${conversationId}`, {
+    method: "PATCH",
+    includeCsrf: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function resolveConversation(
+  conversationId: string,
+  payload: {
+    resolution_type?: ResolutionType;
+    resolution_note?: string | null;
+    expected_version?: number;
+  } = {},
+): Promise<ConversationDetailResponse> {
+  await ensureCsrfToken();
+  return apiFetch<ConversationDetailResponse>(`/api/v1/conversations/${conversationId}/resolve`, {
+    method: "POST",
+    includeCsrf: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function reopenConversation(
+  conversationId: string,
+  payload: { reason?: string | null; expected_version?: number } = {},
+): Promise<ConversationDetailResponse> {
+  await ensureCsrfToken();
+  return apiFetch<ConversationDetailResponse>(`/api/v1/conversations/${conversationId}/reopen`, {
+    method: "POST",
+    includeCsrf: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function escalateConversation(
+  conversationId: string,
+  payload: {
+    reason: string;
+    assigned_user_id?: string | null;
+    assigned_role_id?: string | null;
+    priority?: ConversationPriority | null;
+    expected_version?: number;
+  },
+): Promise<ConversationDetailResponse> {
+  await ensureCsrfToken();
+  return apiFetch<ConversationDetailResponse>(`/api/v1/conversations/${conversationId}/escalate`, {
+    method: "POST",
+    includeCsrf: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchConversationTags(signal?: AbortSignal): Promise<ConversationTagsListResponse> {
+  return apiFetch<ConversationTagsListResponse>("/api/v1/conversation-tags", {
+    method: "GET",
+    signal,
+  });
+}
+
+export async function createConversationTag(payload: {
+  name: string;
+  color?: string;
+  description?: string;
+}): Promise<ConversationTagItem> {
+  await ensureCsrfToken();
+  return apiFetch<ConversationTagItem>("/api/v1/conversation-tags", {
+    method: "POST",
+    includeCsrf: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function applyConversationTags(
+  conversationId: string,
+  tagIds: string[],
+): Promise<ConversationDetailResponse> {
+  await ensureCsrfToken();
+  return apiFetch<ConversationDetailResponse>(`/api/v1/conversations/${conversationId}/tags`, {
+    method: "POST",
+    includeCsrf: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ tag_ids: tagIds }),
+  });
+}
+
+export async function removeConversationTag(
+  conversationId: string,
+  tagId: string,
+): Promise<ConversationDetailResponse> {
+  await ensureCsrfToken();
+  return apiFetch<ConversationDetailResponse>(
+    `/api/v1/conversations/${conversationId}/tags/${tagId}`,
+    {
+      method: "DELETE",
+      includeCsrf: true,
+    },
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Customer CRM & Realtime (Prompt 6)
+// ---------------------------------------------------------------------------
+
+export function fetchCustomers(
+  params: {
+    search?: string;
+    status?: string;
+    sort?: string;
+    limit?: number;
+    offset?: number;
+  } = {},
+  signal?: AbortSignal,
+): Promise<CustomerListResponse> {
+  const qs = new URLSearchParams();
+  if (params.search) qs.set("search", params.search);
+  if (params.status) qs.set("status", params.status);
+  if (params.sort) qs.set("sort", params.sort);
+  if (params.limit !== undefined) qs.set("limit", String(params.limit));
+  if (params.offset !== undefined) qs.set("offset", String(params.offset));
+  const query = qs.toString();
+  return apiFetch<CustomerListResponse>(`/api/v1/customers${query ? `?${query}` : ""}`, {
+    method: "GET",
+    signal,
+  });
+}
+
+export async function createCustomer(payload: CustomerCreatePayload): Promise<CustomerSummary> {
+  await ensureCsrfToken();
+  return apiFetch<CustomerSummary>("/api/v1/customers", {
+    method: "POST",
+    includeCsrf: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchCustomerDetail(
+  customerId: string,
+  signal?: AbortSignal,
+): Promise<CustomerSummary> {
+  return apiFetch<CustomerSummary>(`/api/v1/customers/${customerId}`, {
+    method: "GET",
+    signal,
+  });
+}
+
+export async function updateCustomer(
+  customerId: string,
+  payload: CustomerUpdatePayload,
+): Promise<CustomerSummary> {
+  await ensureCsrfToken();
+  return apiFetch<CustomerSummary>(`/api/v1/customers/${customerId}`, {
+    method: "PATCH",
+    includeCsrf: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchCustomerConversations(
+  customerId: string,
+  params: { limit?: number; offset?: number } = {},
+  signal?: AbortSignal,
+): Promise<ConversationListResponse> {
+  const qs = new URLSearchParams();
+  if (params.limit !== undefined) qs.set("limit", String(params.limit));
+  if (params.offset !== undefined) qs.set("offset", String(params.offset));
+  const q = qs.toString();
+  return apiFetch<ConversationListResponse>(
+    `/api/v1/customers/${customerId}/conversations${q ? `?${q}` : ""}`,
+    { method: "GET", signal },
+  );
+}
+
+export function fetchCustomerActivity(
+  customerId: string,
+  params: { limit?: number; offset?: number } = {},
+  signal?: AbortSignal,
+): Promise<CustomerActivityListResponse> {
+  const qs = new URLSearchParams();
+  if (params.limit !== undefined) qs.set("limit", String(params.limit));
+  if (params.offset !== undefined) qs.set("offset", String(params.offset));
+  const q = qs.toString();
+  return apiFetch<CustomerActivityListResponse>(
+    `/api/v1/customers/${customerId}/activity${q ? `?${q}` : ""}`,
+    { method: "GET", signal },
+  );
+}
+
+export function getCustomersExportUrl(): string {
+  const baseUrl = env.NEXT_PUBLIC_API_BASE_URL.replace(/\/$/, "");
+  return `${baseUrl}/api/v1/customers/export`;
+}
+
+export function fetchRealtimeStatus(
+  organizationId?: string | null,
+  signal?: AbortSignal,
+): Promise<RealtimeStatusResponse> {
+  const qs = new URLSearchParams();
+  if (organizationId) qs.set("organization_id", organizationId);
+  const q = qs.toString();
+  return apiFetch<RealtimeStatusResponse>(`/api/v1/realtime/status${q ? `?${q}` : ""}`, {
+    method: "GET",
+    signal,
+  });
+}
+
 export const apiClient = {
   fetchDashboardOverview,
   fetchDashboardMetrics,
@@ -838,5 +1244,31 @@ export const apiClient = {
   fetchDashboardKnowledgeHealth,
   fetchDashboardAiHealth,
   fetchDashboardTeamWorkload,
+  fetchConversations,
+  fetchConversationQueues,
+  fetchConversationFilters,
+  fetchConversationDetail,
+  fetchConversationMessages,
+  createConversation,
+  sendConversationReply,
+  addConversationInternalNote,
+  assignConversation,
+  unassignConversation,
+  updateConversation,
+  resolveConversation,
+  reopenConversation,
+  escalateConversation,
+  fetchConversationTags,
+  createConversationTag,
+  applyConversationTags,
+  removeConversationTag,
+  fetchCustomers,
+  createCustomer,
+  fetchCustomerDetail,
+  updateCustomer,
+  fetchCustomerConversations,
+  fetchCustomerActivity,
+  getCustomersExportUrl,
+  fetchRealtimeStatus,
 };
 

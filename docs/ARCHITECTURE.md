@@ -79,3 +79,10 @@ Future prompts will introduce modules incrementally onto this foundation:
 - **Identity, Multi-Tenancy & RBAC**: `organizations`, `users`, `memberships`, `roles`, `permissions`, session/JWT auth, and `TenantContext` FastAPI dependencies.
 - **Support Core & Knowledge**: Tickets, conversations, customers, ingestion pipelines (Celery `rag` queue), Qdrant indexing, and LangGraph agent workflows.
 - **Guardrails, Approvals, Evals & Governance**: Human handoff, tool approval workflows, response verification, audit logs, billing, and Super Admin console.
+
+## 5. Prompt 6 Operational Modules (Implemented)
+
+- **Support Inbox & Conversation Engine** (`apps/api/app/services/conversation_service.py`, `apps/web/src/app/app/inbox`): Multi-tenant conversations with atomic per-tenant `CONV-XXXX` codes, operational channel adapters (`workspace_inbox`, `api_inbound`), public vs internal note isolation, assignment history, tags, escalation, and optimistic concurrency.
+- **Customer CRM Foundation** (`apps/api/app/services/customer_service.py`, `apps/web/src/app/app/customers`): Safe identity resolution, anonymous visitor tracking, custom scalar metadata validation, activity timelines, and formula-safe CSV exports.
+- **Real-Time SSE & Polling Fallback** (`apps/api/app/services/realtime_broker.py`, `apps/api/app/api/v1/realtime.py`): Permission-scoped Server-Sent Events backed by Redis Pub/Sub with in-memory fallback and 15-second client polling.
+

@@ -11,6 +11,16 @@ interface Crumb {
 
 const ROUTE_CRUMBS: Record<string, Crumb[]> = {
   "/app": [{ label: "Workspace" }, { label: "Overview" }],
+  "/app/inbox": [
+    { label: "Workspace", href: "/app" },
+    { label: "Support Operations" },
+    { label: "Inbox" },
+  ],
+  "/app/customers": [
+    { label: "Workspace", href: "/app" },
+    { label: "Support Operations" },
+    { label: "Customers" },
+  ],
   "/app/settings/team": [
     { label: "Workspace", href: "/app" },
     { label: "Administration" },
@@ -29,6 +39,13 @@ export function AppBreadcrumbs() {
   let crumbs: Crumb[];
   if (ROUTE_CRUMBS[pathname]) {
     crumbs = ROUTE_CRUMBS[pathname]!;
+  } else if (pathname.startsWith("/app/customers/")) {
+    crumbs = [
+      { label: "Workspace", href: "/app" },
+      { label: "Support Operations" },
+      { label: "Customers", href: "/app/customers" },
+      { label: "Customer Profile" },
+    ];
   } else if (pathname.startsWith("/app/settings/roles/")) {
     crumbs = [
       { label: "Workspace", href: "/app" },

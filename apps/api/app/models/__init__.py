@@ -10,6 +10,16 @@ from app.models.auth_session import AuthSession
 from app.models.contact_message import ContactMessage
 from app.models.dashboard_events import AIExecutionEvent, OperationalEvent
 from app.models.email_verification_token import EmailVerificationToken
+from app.models.inbox import (
+    Conversation,
+    ConversationAssignmentHistory,
+    ConversationMessage,
+    ConversationSequence,
+    ConversationTag,
+    ConversationTagLink,
+    Customer,
+    CustomerActivityEvent,
+)
 from app.models.knowledge import KnowledgeDocument, KnowledgeSource
 from app.models.onboarding import OrganizationOnboarding
 from app.models.onboarding_configs import AIAgentConfig, HumanSupportConfig, WidgetConfig
@@ -39,6 +49,14 @@ __all__ = [
     "AuthSession",
     "Base",
     "ContactMessage",
+    "Conversation",
+    "ConversationAssignmentHistory",
+    "ConversationMessage",
+    "ConversationSequence",
+    "ConversationTag",
+    "ConversationTagLink",
+    "Customer",
+    "CustomerActivityEvent",
     "EmailVerificationToken",
     "HumanSupportConfig",
     "KnowledgeDocument",

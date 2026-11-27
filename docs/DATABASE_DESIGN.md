@@ -57,3 +57,15 @@ alembic upgrade head
 # Roll back one revision
 alembic downgrade -1
 ```
+
+## Prompt 6 Additive Schema (`0006_inbox_crm_tables`)
+
+Adds multi-tenant CRM and Support Inbox persistence on top of `0005_dashboard_events`:
+
+- `customers` (with partial unique indexes `uq_customers_org_email_active` and `uq_customers_org_external_id_active` where `archived_at IS NULL`)
+- `conversation_sequences` (atomic per-organization `CONV-XXXX` numbering)
+- `conversations` (with `uq_conversations_org_ref_code` and `uq_conversations_org_channel_ext_thread`)
+- `conversation_messages` (with unique `(conversation_id, message_sequence)` and idempotency partial indexes)
+- `conversation_assignment_history`, `conversation_tags`, `conversation_tag_links`, `customer_activity_events`
+- Additive RBAC permission seeding (`conversations.create/reassign/resolve/reopen/manage_tags`, `customers.read_all/update`) via `INSERT ... ON CONFLICT DO NOTHING`.
+

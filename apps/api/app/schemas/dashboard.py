@@ -80,6 +80,8 @@ class DashboardMetricsResponse(BaseModel):
 class TrendBucketPoint(BaseModel):
     bucket: str
     label: str
+    conversations_created: int = 0
+    conversations_resolved: int = 0
     ai_runs: int
     ai_succeeded: int
     ai_escalated: int
@@ -97,6 +99,7 @@ class DashboardTrendsResponse(BaseModel):
     support_conversations_message: str
     series: list[TrendBucketPoint]
     totals_in_window: dict[str, int]
+    channel_distribution: dict[str, int] = Field(default_factory=dict)
 
 
 class DashboardActivityItem(BaseModel):

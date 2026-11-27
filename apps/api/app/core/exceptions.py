@@ -77,6 +77,17 @@ class ConflictError(AppError):
         )
 
 
+class NotFoundError(AppError):
+    """Raised when a tenant-scoped or requested resource does not exist."""
+
+    def __init__(self, message: str = "Resource not found.", *, code: str = "not_found") -> None:
+        super().__init__(
+            message,
+            code=code,
+            status_code=status.HTTP_404_NOT_FOUND,
+        )
+
+
 class RateLimitExceededError(AppError):
     """Raised when an endpoint request rate limit is exceeded."""
 

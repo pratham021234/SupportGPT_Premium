@@ -335,8 +335,13 @@ class AuthorizationService:
                 )
 
         if required_perm in perms:
-            has_scope_target = bool(resource.assigned_user_ids or resource.owner_user_id)
-            if "conversations.read_all" in perms or not has_scope_target or is_assigned_or_owned:
+            if resource.resource_id is None:
+                return AccessDecision(
+                    allowed=True,
+                    reason=f"Authorized via permission {required_perm}.",
+                    required_permission=required_perm,
+                )
+            if "conversations.read_all" in perms or is_assigned_or_owned:
                 return AccessDecision(
                     allowed=True,
                     reason=f"Authorized via permission {required_perm}.",

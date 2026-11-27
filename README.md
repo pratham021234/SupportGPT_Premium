@@ -220,6 +220,11 @@ _(Replace `.\.venv\Scripts\...` with `.venv/bin/...` on macOS/Linux.)_
 - [Organization Onboarding & Setup](docs/ONBOARDING.md)
 - [Database & Storage Design](docs/DATABASE_DESIGN.md)
 - [API Conventions](docs/API_CONVENTIONS.md)
+- [Conversations Engine](docs/CONVERSATIONS.md)
+- [Customer CRM](docs/CUSTOMER_CRM.md)
+- [Support Inbox](docs/INBOX.md)
+- [Real-Time Streaming](docs/REALTIME.md)
+- [Channel Adapters](docs/CHANNEL_ADAPTERS.md)
 - [Security Baseline](docs/SECURITY.md)
 - [Development & Operations Guide](docs/DEVELOPMENT.md)
 
