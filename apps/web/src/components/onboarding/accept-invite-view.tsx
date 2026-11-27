@@ -157,8 +157,11 @@ export function AcceptInviteView() {
           Your workspace membership and assigned organization roles are now active.
         </p>
         <div className="flex flex-wrap gap-3">
-          <ActionLink href="/app/settings/team" size="md">
-            Go to Workspace
+          <ActionLink href="/app" size="md">
+            Go to Dashboard
+          </ActionLink>
+          <ActionLink href="/app/settings/team" variant="outline" size="md">
+            Team Members
           </ActionLink>
           <ActionLink href="/account/sessions" variant="outline" size="md">
             Active Sessions

@@ -2,8 +2,8 @@
 
 **SupportGPT** is an enterprise-grade, multi-tenant AI customer support SaaS platform.
 
-> **Current Stage — Prompt 4 (Onboarding Wizard, Invitations & Setup Configuration)**
-> This repository contains the verified technical foundation, the public-facing SupportGPT website, the persisted `POST /api/v1/contact` enquiry flow, complete authentication/session security, multi-tenant Enterprise RBAC (`/app/settings/team`, `/app/settings/roles`), and the resumable 12-step organization onboarding wizard (`/app/onboarding/*`, `/accept-invite`, `/api/v1/onboarding/*`, `/api/v1/invitations/*`, and Alembic migration `0004_onboarding_tables`). Ticketing, live inbox, full knowledge/RAG indexing console, AI agent runtime console, analytics, billing, and the public widget runtime will be built in subsequent phases.
+> **Current Stage — Prompt 5 (Enterprise Application Shell, Workspace Navigation & Overview Dashboard)**
+> This repository contains the verified technical foundation, the public-facing SupportGPT website, the persisted `POST /api/v1/contact` enquiry flow, complete authentication/session security, multi-tenant Enterprise RBAC (`/app/settings/team`, `/app/settings/roles`), the resumable 12-step organization onboarding wizard (`/app/onboarding/*`, `/accept-invite`), and the responsive authenticated application shell with real persisted operational telemetry on the Overview Dashboard (`/app`, `/api/v1/dashboard/*`, and Alembic migration `0005_dashboard_events`). Ticketing, live customer inbox, full knowledge console, full AI agent console/evals/guardrails, advanced analytics, billing engine, and the public embeddable widget runtime will be built in subsequent phases.
 
 ---
 

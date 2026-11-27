@@ -14,6 +14,14 @@
     - `/api/v1/rbac/*`: Permission catalog, system/custom roles CRUD, member directory, multi-role assignments (`PUT`/`POST`/`DELETE`), member status management, resource-level authorization checks (`/authorization/check`), resource access policies (`/policies`), and organization RBAC audit logs (`/audit-logs`). All state-changing routes enforce `enforce_csrf_protection` and granular RBAC permissions.
     - `/api/v1/onboarding/*`: Resumable 12-step organization onboarding status/progress, organization profile, default workspace setup, team invitations CRUD (`create`, `resend`, `revoke`), team structure overview, knowledge source setup (`upload`, `website`, `faq`, `retry`/`disable`/`delete`), AI agent config, human support config, widget customization, live `test-agent` execution, install preparation, readiness evaluation, and onboarding completion.
     - `/api/v1/invitations/*`: Rate-limited invitation token inspection (`GET /inspect`), authenticated existing-user acceptance (`POST /accept`), and new-user account registration acceptance (`POST /accept-new-user`).
+    - `/api/v1/dashboard/*`: Authenticated, tenant-isolated operational dashboard telemetry endpoints:
+      - `GET /api/v1/dashboard/overview`: Composite workspace overview combining reporting window metadata, capabilities, KPI summaries, trend series, knowledge health, AI agent configuration, workload distribution, and recent activity.
+      - `GET /api/v1/dashboard/metrics`: Canonical support performance KPIs (with honest `unavailable` status and formulas) and live foundation metrics.
+      - `GET /api/v1/dashboard/trends`: Time-bucketed operational and AI execution events partitioned by hour or day.
+      - `GET /api/v1/dashboard/activity`: Bounded, paginated stream of recent business operational milestones and security audit events.
+      - `GET /api/v1/dashboard/knowledge-health`: Grounding readiness, indexed chunk tallies, and vector store dependency indicators.
+      - `GET /api/v1/dashboard/ai-health`: Model configuration, execution volume, latency averages, and fallback escalation rates.
+      - `GET /api/v1/dashboard/team-workload`: Role allocation distributions and pending invite metrics (scoped to organization or self).
     - `/api/v1/platform/*`: Isolated Platform Super Admin permission catalog, role catalog, role assignments with recorded justification, and platform audit logs—strictly gated by `platform.*` permissions.
 
 ## 2. Standard Error Envelope

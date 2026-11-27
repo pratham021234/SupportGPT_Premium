@@ -6,6 +6,7 @@ import {
   fetchCurrentUser,
   logoutCurrentSession,
   refreshAuthSession,
+  setActiveOrganizationId,
   setInMemoryCsrfToken,
 } from "@/lib/api-client";
 import type { UserProfile } from "@/types/auth";
@@ -16,6 +17,7 @@ export interface AuthContextValue {
   status: AuthStatus;
   user: UserProfile | null;
   reloadUser: () => Promise<UserProfile | null>;
+  switchOrganization?: (organizationId: string) => Promise<UserProfile | null>;
   setAuthenticatedUser: (user: UserProfile) => void;
   clearAuth: () => void;
   signOut: () => Promise<void>;
@@ -90,9 +92,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const clearAuth = useCallback(() => {
     setInMemoryCsrfToken(null);
+    setActiveOrganizationId(null);
     setUser(null);
     setStatus("unauthenticated");
   }, []);
+
+  const switchOrganization = useCallback(
+    async (organizationId: string): Promise<UserProfile | null> => {
+      setActiveOrganizationId(organizationId);
+      try {
+        const profile = await fetchCurrentUser();
+        setUser(profile);
+        setStatus("authenticated");
+        return profile;
+      } catch (err) {
+        if (err instanceof ApiClientError && err.status === 403) {
+          setActiveOrganizationId(null);
+        }
+        return reloadUser();
+      }
+    },
+    [reloadUser],
+  );
 
   const signOut = useCallback(async () => {
     try {
@@ -108,6 +129,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         status,
         user,
         reloadUser,
+        switchOrganization,
         setAuthenticatedUser,
         clearAuth,
         signOut,

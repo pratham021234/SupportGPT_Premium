@@ -24,6 +24,7 @@ from app.schemas.onboarding import (
     KnowledgeWebsiteCreateRequest,
 )
 from app.services.authorization_service import AuthorizationService
+from app.services.dashboard_cache import invalidate_org_dashboard_cache
 from app.services.knowledge_ingestion import (
     ParsedChunk,
     chunk_text,
@@ -248,8 +249,23 @@ class KnowledgeOnboardingService:
                 "status": source.status,
             },
         )
+        self._repo.add_operational_event(
+            organization_id=tenant.organization_id,
+            workspace_id=source.workspace_id,
+            event_type="knowledge.source.added",
+            category="knowledge",
+            outcome="info",
+            actor_user_id=tenant.actor_id,
+            subject_type="knowledge_source",
+            subject_id=source.id,
+            summary=(
+                f"Staged {source_type.upper()} knowledge source '{source.name}' ({source.status})."
+            ),
+            event_metadata={"source_type": source_type, "status": source.status},
+        )
         await self._mark_knowledge_step_progress(tenant)
         await self._session.commit()
+        await invalidate_org_dashboard_cache(tenant.organization_id, self._settings)
         return _to_source_response(source)
 
     async def create_website_source(
@@ -303,8 +319,21 @@ class KnowledgeOnboardingService:
                 "status": source.status,
             },
         )
+        self._repo.add_operational_event(
+            organization_id=tenant.organization_id,
+            workspace_id=source.workspace_id,
+            event_type="knowledge.source.added",
+            category="knowledge",
+            outcome="info",
+            actor_user_id=tenant.actor_id,
+            subject_type="knowledge_source",
+            subject_id=source.id,
+            summary=f"Registered website knowledge source '{source.name}' ({source.status}).",
+            event_metadata={"source_type": "website", "status": source.status},
+        )
         await self._mark_knowledge_step_progress(tenant)
         await self._session.commit()
+        await invalidate_org_dashboard_cache(tenant.organization_id, self._settings)
         return _to_source_response(source)
 
     async def create_faq_source(
@@ -360,8 +389,21 @@ class KnowledgeOnboardingService:
             request_id=request_id,
             event_metadata={"source_type": "faq", "name": source.name, "status": source.status},
         )
+        self._repo.add_operational_event(
+            organization_id=tenant.organization_id,
+            workspace_id=source.workspace_id,
+            event_type="knowledge.source.added",
+            category="knowledge",
+            outcome="info",
+            actor_user_id=tenant.actor_id,
+            subject_type="knowledge_source",
+            subject_id=source.id,
+            summary=f"Added FAQ knowledge entry '{source.name}' ({source.status}).",
+            event_metadata={"source_type": "faq", "status": source.status},
+        )
         await self._mark_knowledge_step_progress(tenant)
         await self._session.commit()
+        await invalidate_org_dashboard_cache(tenant.organization_id, self._settings)
         return _to_source_response(source)
 
     async def update_source_status(
@@ -404,7 +446,20 @@ class KnowledgeOnboardingService:
             request_id=request_id,
             event_metadata={"status": source.status},
         )
+        self._repo.add_operational_event(
+            organization_id=tenant.organization_id,
+            workspace_id=source.workspace_id,
+            event_type=audit_action,
+            category="knowledge",
+            outcome="warning" if source.status == "failed" else "info",
+            actor_user_id=tenant.actor_id,
+            subject_type="knowledge_source",
+            subject_id=source.id,
+            summary=f"Knowledge source '{source.name}' status set to '{source.status}'.",
+            event_metadata={"status": source.status},
+        )
         await self._session.commit()
+        await invalidate_org_dashboard_cache(tenant.organization_id, self._settings)
         return _to_source_response(source)
 
     async def delete_source(
@@ -437,4 +492,16 @@ class KnowledgeOnboardingService:
             request_id=request_id,
             event_metadata=snapshot,
         )
+        self._repo.add_operational_event(
+            organization_id=tenant.organization_id,
+            event_type="knowledge.source.deleted",
+            category="knowledge",
+            outcome="info",
+            actor_user_id=tenant.actor_id,
+            subject_type="knowledge_source",
+            subject_id=deleted_id,
+            summary=f"Deleted knowledge source '{snapshot['name']}'.",
+            event_metadata=snapshot,
+        )
         await self._session.commit()
+        await invalidate_org_dashboard_cache(tenant.organization_id, self._settings)

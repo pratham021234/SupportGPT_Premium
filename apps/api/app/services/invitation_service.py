@@ -44,6 +44,7 @@ from app.schemas.onboarding import (
 from app.schemas.rbac import RoleSummaryResponse
 from app.services.auth_service import _build_user_profile
 from app.services.authorization_service import AuthorizationService
+from app.services.dashboard_cache import invalidate_org_dashboard_cache
 from app.services.email_service import AuthEmailService
 from app.services.rbac_seed import ensure_rbac_seeded
 
@@ -282,6 +283,17 @@ class TeamInvitationService:
                 request_id=request_id,
                 event_metadata={"email": email, "role_ids": role_id_strs},
             )
+            self._repo.add_operational_event(
+                organization_id=tenant.organization_id,
+                event_type="team.invitation.sent",
+                category="team",
+                outcome="info",
+                actor_user_id=inviter.id,
+                subject_type="team_invitation",
+                subject_id=inv.id,
+                summary=f"Invited collaborator ({', '.join(role_names)}) to organization.",
+                event_metadata={"roles": role_names},
+            )
             staged.append((inv, raw_token))
 
         onboarding = await self._repo.get_or_create_onboarding(
@@ -325,6 +337,7 @@ class TeamInvitationService:
                 dev_outbox_count += 1
 
         await self._session.commit()
+        await invalidate_org_dashboard_cache(tenant.organization_id, self._settings)
 
         if sent_count == len(staged):
             message = f"Sent {sent_count} team invitation(s)."
@@ -405,6 +418,7 @@ class TeamInvitationService:
         inv.last_sent_at = datetime.now(UTC)
         inv.delivery_status = delivery.status
         await self._session.commit()
+        await invalidate_org_dashboard_cache(tenant.organization_id, self._settings)
         return _to_invitation_response(inv)
 
     async def revoke_invitation(
@@ -444,6 +458,7 @@ class TeamInvitationService:
             event_metadata={"email": inv.email},
         )
         await self._session.commit()
+        await invalidate_org_dashboard_cache(tenant.organization_id, self._settings)
         return _to_invitation_response(inv)
 
     async def _load_and_check_token(
@@ -575,6 +590,19 @@ class TeamInvitationService:
                 "email": inv.email,
                 "roles": [r.slug for r in valid_roles],
             },
+        )
+        self._repo.add_operational_event(
+            organization_id=inv.organization_id,
+            event_type="team.invitation.accepted",
+            category="team",
+            outcome="success",
+            actor_user_id=user.id,
+            subject_type="organization_membership",
+            subject_id=membership.id,
+            summary=(
+                f"{user.full_name} joined the team ({', '.join(r.name for r in valid_roles)})."
+            ),
+            event_metadata={"roles": [r.slug for r in valid_roles]},
         )
 
     def _assert_pending_usable(self, inv: TeamInvitation) -> None:

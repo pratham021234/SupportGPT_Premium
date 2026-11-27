@@ -6,6 +6,16 @@ import type {
   LivenessResponse,
 } from "@/types/api";
 import type {
+  DashboardActivityResponse,
+  DashboardAiHealthResponse,
+  DashboardKnowledgeHealthResponse,
+  DashboardMetricsResponse,
+  DashboardOverviewResponse,
+  DashboardTeamWorkloadResponse,
+  DashboardTrendsResponse,
+  ReportingPreset,
+} from "@/types/dashboard";
+import type {
   AuthSessionResponse,
   GenericActionResponse,
   LoginPayload,
@@ -66,9 +76,44 @@ export class ApiClientError extends Error {
 }
 
 let inMemoryCsrfToken: string | null = null;
+let inMemoryActiveOrganizationId: string | null = null;
+const ACTIVE_ORG_SESSION_KEY = "supportgpt:active-org-id";
 
 export function setInMemoryCsrfToken(token: string | null): void {
   inMemoryCsrfToken = token;
+}
+
+export function getActiveOrganizationId(): string | null {
+  if (inMemoryActiveOrganizationId) {
+    return inMemoryActiveOrganizationId;
+  }
+  if (typeof window !== "undefined") {
+    try {
+      const stored = window.sessionStorage.getItem(ACTIVE_ORG_SESSION_KEY);
+      if (stored) {
+        inMemoryActiveOrganizationId = stored;
+        return stored;
+      }
+    } catch {
+      // Ignore storage access errors in restricted contexts.
+    }
+  }
+  return null;
+}
+
+export function setActiveOrganizationId(orgId: string | null): void {
+  inMemoryActiveOrganizationId = orgId;
+  if (typeof window !== "undefined") {
+    try {
+      if (orgId) {
+        window.sessionStorage.setItem(ACTIVE_ORG_SESSION_KEY, orgId);
+      } else {
+        window.sessionStorage.removeItem(ACTIVE_ORG_SESSION_KEY);
+      }
+    } catch {
+      // Ignore storage access errors in restricted contexts.
+    }
+  }
 }
 
 function readCsrfCookie(): string | null {
@@ -95,6 +140,10 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
 
   const mergedHeaders = new Headers(headers);
   mergedHeaders.set("Accept", "application/json");
+  const selectedOrgId = getActiveOrganizationId();
+  if (selectedOrgId && !mergedHeaders.has("X-Organization-Id")) {
+    mergedHeaders.set("X-Organization-Id", selectedOrgId);
+  }
 
   const method = (init.method ?? "GET").toUpperCase();
   if (includeCsrf || ["POST", "PUT", "PATCH", "DELETE"].includes(method)) {
@@ -678,3 +727,116 @@ export async function completeOnboardingWorkflow(payload?: {
     body: JSON.stringify(payload ?? {}),
   });
 }
+
+function buildPeriodQuery(params: {
+  period?: ReportingPreset;
+  start_date?: string;
+  end_date?: string;
+  refresh?: boolean;
+}): string {
+  const qs = new URLSearchParams();
+  if (params.period) qs.set("period", params.period);
+  if (params.start_date) qs.set("start_date", params.start_date);
+  if (params.end_date) qs.set("end_date", params.end_date);
+  if (params.refresh) qs.set("refresh", "true");
+  const str = qs.toString();
+  return str ? `?${str}` : "";
+}
+
+export function fetchDashboardOverview(
+  params: {
+    period?: ReportingPreset;
+    start_date?: string;
+    end_date?: string;
+    refresh?: boolean;
+  } = {},
+  signal?: AbortSignal,
+): Promise<DashboardOverviewResponse> {
+  return apiFetch<DashboardOverviewResponse>(
+    `/api/v1/dashboard/overview${buildPeriodQuery(params)}`,
+    { method: "GET", signal },
+  );
+}
+
+export function fetchDashboardMetrics(
+  params: {
+    period?: ReportingPreset;
+    start_date?: string;
+    end_date?: string;
+    refresh?: boolean;
+  } = {},
+  signal?: AbortSignal,
+): Promise<DashboardMetricsResponse> {
+  return apiFetch<DashboardMetricsResponse>(
+    `/api/v1/dashboard/metrics${buildPeriodQuery(params)}`,
+    { method: "GET", signal },
+  );
+}
+
+export function fetchDashboardTrends(
+  params: {
+    period?: ReportingPreset;
+    start_date?: string;
+    end_date?: string;
+  } = {},
+  signal?: AbortSignal,
+): Promise<DashboardTrendsResponse> {
+  return apiFetch<DashboardTrendsResponse>(
+    `/api/v1/dashboard/trends${buildPeriodQuery(params)}`,
+    { method: "GET", signal },
+  );
+}
+
+export function fetchDashboardActivity(
+  params: { limit?: number; offset?: number; category?: string } = {},
+  signal?: AbortSignal,
+): Promise<DashboardActivityResponse> {
+  const qs = new URLSearchParams();
+  if (params.limit !== undefined) qs.set("limit", String(params.limit));
+  if (params.offset !== undefined) qs.set("offset", String(params.offset));
+  if (params.category) qs.set("category", params.category);
+  const str = qs.toString();
+  return apiFetch<DashboardActivityResponse>(
+    `/api/v1/dashboard/activity${str ? `?${str}` : ""}`,
+    { method: "GET", signal },
+  );
+}
+
+export function fetchDashboardKnowledgeHealth(
+  signal?: AbortSignal,
+): Promise<DashboardKnowledgeHealthResponse> {
+  return apiFetch<DashboardKnowledgeHealthResponse>("/api/v1/dashboard/knowledge-health", {
+    method: "GET",
+    signal,
+  });
+}
+
+export function fetchDashboardAiHealth(
+  params: { period?: ReportingPreset; start_date?: string; end_date?: string } = {},
+  signal?: AbortSignal,
+): Promise<DashboardAiHealthResponse> {
+  return apiFetch<DashboardAiHealthResponse>(
+    `/api/v1/dashboard/ai-health${buildPeriodQuery(params)}`,
+    { method: "GET", signal },
+  );
+}
+
+export function fetchDashboardTeamWorkload(
+  signal?: AbortSignal,
+): Promise<DashboardTeamWorkloadResponse> {
+  return apiFetch<DashboardTeamWorkloadResponse>("/api/v1/dashboard/team-workload", {
+    method: "GET",
+    signal,
+  });
+}
+
+export const apiClient = {
+  fetchDashboardOverview,
+  fetchDashboardMetrics,
+  fetchDashboardTrends,
+  fetchDashboardActivity,
+  fetchDashboardKnowledgeHealth,
+  fetchDashboardAiHealth,
+  fetchDashboardTeamWorkload,
+};
+

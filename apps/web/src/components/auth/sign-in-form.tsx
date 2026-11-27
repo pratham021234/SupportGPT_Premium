@@ -23,7 +23,7 @@ type SignInValues = z.infer<typeof signInSchema>;
 
 function safeRedirectPath(rawNext: string | null): string {
   if (!rawNext || !rawNext.startsWith("/") || rawNext.startsWith("//")) {
-    return "/account/sessions";
+    return "/app";
   }
   return rawNext;
 }

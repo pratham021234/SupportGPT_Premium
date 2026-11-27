@@ -13,6 +13,9 @@ The persistence foundation is configured with Alembic async migrations across fo
   - `team_invitations` (`TeamInvitation`): Expiring, single-use team invitations storing SHA-256 `token_hash` with partial unique index `uq_team_invitations_org_email_pending` for `(organization_id, email) WHERE status = 'pending'`.
   - `knowledge_sources` (`KnowledgeSource`) & `knowledge_documents` (`KnowledgeDocument`): Traceable organization-scoped files/URLs/FAQs and extracted text chunks.
   - `ai_agent_configs`, `human_support_configs`, `widget_configs`: Persisted per-organization AI agent, human escalation, and chat widget customization configs.
+- **`0005_dashboard_events` (`apps/api/alembic/versions/0005_create_dashboard_event_tables.py`)**: Adds additive telemetry and operational event logging tables:
+  - `operational_events` (`OperationalEvent`): Organization-scoped business milestones (`event_type`, `category`, `action`, `outcome`, `description`, `actor_user_id`, `actor_name`, `metadata`, `created_at`).
+  - `ai_execution_events` (`AIExecutionEvent`): Organization-scoped AI agent run logs (`provider`, `model`, `status`, `latency_ms`, `input_tokens`, `output_tokens`, `refusal_reason`, `escalation_reason`, `created_at`). Indexed by `(organization_id, created_at)` for sub-millisecond reporting bucket aggregations.
 
 Implemented persistence components (`apps/api/app/db/`):
 

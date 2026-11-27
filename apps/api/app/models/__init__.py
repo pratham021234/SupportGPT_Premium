@@ -8,6 +8,7 @@ from app.db.base import Base
 from app.models.auth_audit_event import AuthenticationAuditEvent
 from app.models.auth_session import AuthSession
 from app.models.contact_message import ContactMessage
+from app.models.dashboard_events import AIExecutionEvent, OperationalEvent
 from app.models.email_verification_token import EmailVerificationToken
 from app.models.knowledge import KnowledgeDocument, KnowledgeSource
 from app.models.onboarding import OrganizationOnboarding
@@ -33,6 +34,7 @@ from app.models.workspace import Workspace
 
 __all__ = [
     "AIAgentConfig",
+    "AIExecutionEvent",
     "AuthenticationAuditEvent",
     "AuthSession",
     "Base",
@@ -41,6 +43,7 @@ __all__ = [
     "HumanSupportConfig",
     "KnowledgeDocument",
     "KnowledgeSource",
+    "OperationalEvent",
     "Organization",
     "OrganizationMembership",
     "OrganizationOnboarding",

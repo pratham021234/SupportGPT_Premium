@@ -33,6 +33,12 @@ export function WorkspaceSettingsShell({ children }: { children: ReactNode }) {
   ]);
 
   const navItems = [
+    {
+      href: "/app",
+      label: "Overview Dashboard",
+      icon: Sparkles,
+      active: pathname === "/app",
+    },
     ...(canViewOnboarding
       ? [
           {

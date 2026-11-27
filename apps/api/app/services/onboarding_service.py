@@ -54,6 +54,7 @@ from app.services.ai_onboarding_service import (
     is_provider_valid,
 )
 from app.services.authorization_service import AuthorizationService
+from app.services.dashboard_cache import invalidate_org_dashboard_cache
 from app.services.invitation_service import TeamInvitationService
 from app.services.knowledge_ingestion import inspect_ingestion_dependencies
 from app.services.rbac_seed import ensure_rbac_seeded
@@ -234,7 +235,18 @@ class OnboardingService:
                 target_id=onboarding.id,
                 request_id=request_id,
             )
+            self._repo.add_operational_event(
+                organization_id=tenant.organization_id,
+                event_type="onboarding.started",
+                category="onboarding",
+                outcome="info",
+                actor_user_id=tenant.actor_id,
+                subject_type="organization_onboarding",
+                subject_id=onboarding.id,
+                summary="Started workspace onboarding setup wizard.",
+            )
             await self._session.commit()
+            await invalidate_org_dashboard_cache(tenant.organization_id, self._settings)
 
         return await self.get_state(tenant=tenant)
 
@@ -627,7 +639,19 @@ class OnboardingService:
             request_id=request_id,
             event_metadata={"provider": cfg.provider, "model_name": cfg.model_name},
         )
+        self._repo.add_operational_event(
+            organization_id=tenant.organization_id,
+            event_type="ai.config.updated",
+            category="ai",
+            outcome="info",
+            actor_user_id=tenant.actor_id,
+            subject_type="ai_agent_config",
+            subject_id=cfg.id,
+            summary=f"Updated AI agent '{cfg.agent_name}' ({cfg.provider}/{cfg.model_name}).",
+            event_metadata={"provider": cfg.provider, "model_name": cfg.model_name},
+        )
         await self._session.commit()
+        await invalidate_org_dashboard_cache(tenant.organization_id, self._settings)
         return await self.get_ai_config(tenant=tenant)
 
     async def get_human_support(self, *, tenant: TenantContext) -> HumanSupportConfigResponse:
@@ -834,7 +858,19 @@ class OnboardingService:
             request_id=request_id,
             event_metadata={"enabled": cfg.enabled, "appearance": cfg.appearance},
         )
+        self._repo.add_operational_event(
+            organization_id=tenant.organization_id,
+            event_type="widget.config.updated",
+            category="widget",
+            outcome="info",
+            actor_user_id=tenant.actor_id,
+            subject_type="widget_config",
+            subject_id=cfg.id,
+            summary=f"Updated chat widget '{cfg.display_name}' ({cfg.appearance}).",
+            event_metadata={"enabled": cfg.enabled, "appearance": cfg.appearance},
+        )
         await self._session.commit()
+        await invalidate_org_dashboard_cache(tenant.organization_id, self._settings)
         return await self.get_widget_config(tenant=tenant)
 
     async def run_test_agent(
@@ -883,7 +919,54 @@ class OnboardingService:
         self._repo.assert_and_bump_version(
             onboarding, expected_version=None, actor_user_id=tenant.actor_id
         )
+
+        if result.executed:
+            if result.escalated:
+                exec_status = "escalated"
+            elif result.refused_due_to_insufficient_evidence:
+                exec_status = "refused_insufficient_evidence"
+            else:
+                exec_status = "succeeded"
+        elif not result.provider_ready:
+            exec_status = "provider_unavailable"
+        else:
+            exec_status = "failed"
+
+        workspace = await self._repo.get_default_workspace(tenant.organization_id)
+        self._repo.add_ai_execution_event(
+            organization_id=tenant.organization_id,
+            workspace_id=workspace.id if workspace else None,
+            actor_user_id=tenant.actor_id,
+            source_context="onboarding_test",
+            provider=result.provider,
+            model_name=result.model_name,
+            status=exec_status,
+            retrieval_status=result.retrieval_status,
+            retrieved_chunks_count=len(result.retrieved_evidence),
+            latency_ms=result.latency_ms,
+            escalated=result.escalated,
+            refused_due_to_insufficient_evidence=result.refused_due_to_insufficient_evidence,
+            error_code=None if result.executed else exec_status,
+            error_message=result.error,
+        )
+        self._repo.add_operational_event(
+            organization_id=tenant.organization_id,
+            workspace_id=workspace.id if workspace else None,
+            event_type="ai.test_agent.executed",
+            category="ai",
+            outcome="success" if result.executed else "warning",
+            actor_user_id=tenant.actor_id,
+            subject_type="ai_agent_config",
+            subject_id=ai_cfg.id if ai_cfg else None,
+            summary=f"Tested AI agent ({result.provider}/{result.model_name}): {exec_status}.",
+            event_metadata={
+                "status": exec_status,
+                "provider": result.provider,
+                "model_name": result.model_name,
+            },
+        )
         await self._session.commit()
+        await invalidate_org_dashboard_cache(tenant.organization_id, self._settings)
 
         return TestAgentResponse(
             executed=result.executed,
@@ -1229,5 +1312,17 @@ class OnboardingService:
                 "deployment_state": readiness.deployment_state,
             },
         )
+        self._repo.add_operational_event(
+            organization_id=tenant.organization_id,
+            event_type="onboarding.completed",
+            category="onboarding",
+            outcome="success",
+            actor_user_id=tenant.actor_id,
+            subject_type="organization_onboarding",
+            subject_id=onboarding.id,
+            summary="Completed mandatory workspace onboarding configuration.",
+            event_metadata={"production_ready": readiness.production_ready},
+        )
         await self._session.commit()
+        await invalidate_org_dashboard_cache(tenant.organization_id, self._settings)
         return await self.evaluate_readiness(tenant=tenant)

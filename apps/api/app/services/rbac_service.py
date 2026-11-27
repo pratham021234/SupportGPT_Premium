@@ -8,6 +8,7 @@ from uuid import UUID
 from fastapi import status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import get_settings
 from app.core.exceptions import AppError, AuthorizationError, ConflictError
 from app.core.rbac import (
     ALL_ORG_PERMISSION_KEYS,
@@ -46,6 +47,7 @@ from app.schemas.rbac import (
     slugify_role_name,
 )
 from app.services.authorization_service import AuthorizationService, ResourceContext
+from app.services.dashboard_cache import invalidate_org_dashboard_cache
 from app.services.rbac_seed import ensure_rbac_seeded
 
 
@@ -551,6 +553,7 @@ class RbacService:
             },
         )
         await self._session.commit()
+        await invalidate_org_dashboard_cache(ctx.organization_id, get_settings())
         return self._build_member_response(updated)
 
     async def add_member_roles(
@@ -616,6 +619,7 @@ class RbacService:
             },
         )
         await self._session.commit()
+        await invalidate_org_dashboard_cache(ctx.organization_id, get_settings())
         return self._build_member_response(updated)
 
     async def remove_member_role(
@@ -684,6 +688,7 @@ class RbacService:
             },
         )
         await self._session.commit()
+        await invalidate_org_dashboard_cache(ctx.organization_id, get_settings())
         return self._build_member_response(updated)
 
     async def update_member_status(
@@ -729,6 +734,7 @@ class RbacService:
             },
         )
         await self._session.commit()
+        await invalidate_org_dashboard_cache(ctx.organization_id, get_settings())
         return self._build_member_response(updated)
 
     async def check_resource_access(

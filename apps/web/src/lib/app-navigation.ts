@@ -1,0 +1,404 @@
+import type { LucideIcon } from "lucide-react";
+import {
+  Activity,
+  BarChart3,
+  BookOpen,
+  Bot,
+  CheckSquare,
+  Code2,
+  Cpu,
+  CreditCard,
+  Database,
+  FileSearch,
+  FileText,
+  FolderKanban,
+  Gauge,
+  HelpCircle,
+  Inbox,
+  KeyRound,
+  LayoutDashboard,
+  Link2,
+  MessageSquareHeart,
+  Plug,
+  Settings,
+  ShieldAlert,
+  ShieldCheck,
+  Sparkles,
+  Ticket,
+  Users,
+  Webhook,
+  Workflow,
+} from "lucide-react";
+import { hasAnyOrgPermission } from "@/lib/rbac";
+import type { UserProfile } from "@/types/auth";
+
+export type NavItemAvailability = "live" | "setup" | "planned";
+
+export interface AppNavItem {
+  key: string;
+  label: string;
+  href?: string;
+  icon: LucideIcon;
+  availability: NavItemAvailability;
+  requiredAnyPermissions: string[];
+  exactMatch?: boolean;
+  plannedPhaseNote?: string;
+}
+
+export interface AppNavGroup {
+  id: string;
+  label: string;
+  items: AppNavItem[];
+}
+
+export const APP_NAV_GROUPS: readonly AppNavGroup[] = [
+  {
+    id: "workspace",
+    label: "Workspace",
+    items: [
+      {
+        key: "overview",
+        label: "Overview",
+        href: "/app",
+        icon: LayoutDashboard,
+        availability: "live",
+        exactMatch: true,
+        requiredAnyPermissions: [
+          "organization.read",
+          "analytics.read",
+          "conversations.read",
+          "conversations.read_all",
+          "conversations.read_assigned",
+          "tickets.read",
+          "knowledge.read",
+          "ai.evaluations.read",
+          "members.read",
+          "roles.read",
+          "audit_logs.read",
+        ],
+      },
+      {
+        key: "onboarding",
+        label: "Setup Wizard",
+        href: "/app/onboarding",
+        icon: Sparkles,
+        availability: "setup",
+        requiredAnyPermissions: [
+          "organization.settings.manage",
+          "organization.update",
+          "members.manage",
+          "knowledge.create",
+          "ai.configure",
+          "integrations.read",
+        ],
+      },
+      {
+        key: "inbox",
+        label: "Inbox",
+        icon: Inbox,
+        availability: "planned",
+        plannedPhaseNote: "Support Inbox phase",
+        requiredAnyPermissions: [
+          "conversations.read",
+          "conversations.read_all",
+          "conversations.read_assigned",
+        ],
+      },
+      {
+        key: "tickets",
+        label: "Tickets",
+        icon: Ticket,
+        availability: "planned",
+        plannedPhaseNote: "Tickets & SLAs phase",
+        requiredAnyPermissions: ["tickets.read"],
+      },
+      {
+        key: "customers",
+        label: "Customers",
+        icon: Users,
+        availability: "planned",
+        plannedPhaseNote: "Customer CRM phase",
+        requiredAnyPermissions: ["customers.read"],
+      },
+    ],
+  },
+  {
+    id: "knowledge",
+    label: "Knowledge",
+    items: [
+      {
+        key: "knowledge-overview",
+        label: "Knowledge Overview",
+        icon: BookOpen,
+        availability: "planned",
+        plannedPhaseNote: "Knowledge Console phase",
+        requiredAnyPermissions: ["knowledge.read"],
+      },
+      {
+        key: "knowledge-sources",
+        label: "Sources",
+        href: "/app/onboarding/knowledge",
+        icon: Database,
+        availability: "setup",
+        requiredAnyPermissions: ["knowledge.read", "knowledge.create"],
+      },
+      {
+        key: "knowledge-collections",
+        label: "Collections",
+        icon: FolderKanban,
+        availability: "planned",
+        plannedPhaseNote: "Knowledge Console phase",
+        requiredAnyPermissions: ["knowledge.read"],
+      },
+      {
+        key: "knowledge-articles",
+        label: "Articles",
+        icon: FileText,
+        availability: "planned",
+        plannedPhaseNote: "Knowledge Console phase",
+        requiredAnyPermissions: ["knowledge.read"],
+      },
+      {
+        key: "knowledge-gaps",
+        label: "Knowledge Gaps",
+        icon: HelpCircle,
+        availability: "planned",
+        plannedPhaseNote: "Quality & Analytics phase",
+        requiredAnyPermissions: ["knowledge.read", "ai.investigations.read"],
+      },
+    ],
+  },
+  {
+    id: "ai-agent",
+    label: "AI Agent",
+    items: [
+      {
+        key: "ai-overview",
+        label: "AI Overview",
+        icon: Bot,
+        availability: "planned",
+        plannedPhaseNote: "AI Operations phase",
+        requiredAnyPermissions: ["ai.configure", "ai.evaluations.read"],
+      },
+      {
+        key: "ai-configuration",
+        label: "Configuration",
+        href: "/app/onboarding/ai-setup",
+        icon: Cpu,
+        availability: "setup",
+        requiredAnyPermissions: ["ai.configure"],
+      },
+      {
+        key: "ai-playground",
+        label: "Playground",
+        href: "/app/onboarding/test-agent",
+        icon: Sparkles,
+        availability: "setup",
+        requiredAnyPermissions: ["ai.playground.use", "ai.configure"],
+      },
+      {
+        key: "ai-guardrails",
+        label: "Guardrails",
+        icon: ShieldAlert,
+        availability: "planned",
+        plannedPhaseNote: "AI Guardrails phase",
+        requiredAnyPermissions: ["ai.guardrails.manage"],
+      },
+      {
+        key: "human-handoff",
+        label: "Human Handoff",
+        href: "/app/onboarding/human-support",
+        icon: Link2,
+        availability: "setup",
+        requiredAnyPermissions: ["organization.settings.manage", "ai.configure"],
+      },
+      {
+        key: "ai-actions",
+        label: "AI Actions",
+        icon: CheckSquare,
+        availability: "planned",
+        plannedPhaseNote: "AI Actions phase",
+        requiredAnyPermissions: ["ai.actions.approve"],
+      },
+    ],
+  },
+  {
+    id: "quality",
+    label: "Quality",
+    items: [
+      {
+        key: "evaluations",
+        label: "Evaluations",
+        icon: ShieldCheck,
+        availability: "planned",
+        plannedPhaseNote: "Evaluations phase",
+        requiredAnyPermissions: ["ai.evaluations.read"],
+      },
+      {
+        key: "quality-monitoring",
+        label: "Quality Monitoring",
+        icon: Activity,
+        availability: "planned",
+        plannedPhaseNote: "Evaluations phase",
+        requiredAnyPermissions: ["ai.evaluations.read", "analytics.read"],
+      },
+      {
+        key: "response-verification",
+        label: "Response Verification",
+        icon: CheckSquare,
+        availability: "planned",
+        plannedPhaseNote: "Evaluations phase",
+        requiredAnyPermissions: ["ai.investigations.read", "ai.evaluations.read"],
+      },
+      {
+        key: "investigations",
+        label: "Investigations",
+        icon: FileSearch,
+        availability: "planned",
+        plannedPhaseNote: "Investigations phase",
+        requiredAnyPermissions: ["ai.investigations.read"],
+      },
+      {
+        key: "feedback",
+        label: "Feedback",
+        icon: MessageSquareHeart,
+        availability: "planned",
+        plannedPhaseNote: "Feedback & CSAT phase",
+        requiredAnyPermissions: ["analytics.read", "conversations.read_all"],
+      },
+    ],
+  },
+  {
+    id: "insights",
+    label: "Insights",
+    items: [
+      {
+        key: "analytics",
+        label: "Analytics",
+        icon: BarChart3,
+        availability: "planned",
+        plannedPhaseNote: "Analytics phase",
+        requiredAnyPermissions: ["analytics.read"],
+      },
+      {
+        key: "automation",
+        label: "Automation",
+        icon: Workflow,
+        availability: "planned",
+        plannedPhaseNote: "Automation phase",
+        requiredAnyPermissions: ["organization.settings.manage", "tickets.assign"],
+      },
+      {
+        key: "reports",
+        label: "Reports",
+        icon: Gauge,
+        availability: "planned",
+        plannedPhaseNote: "Analytics phase",
+        requiredAnyPermissions: ["analytics.read", "analytics.export"],
+      },
+    ],
+  },
+  {
+    id: "developer",
+    label: "Developer",
+    items: [
+      {
+        key: "widget",
+        label: "Widget",
+        href: "/app/onboarding/widget",
+        icon: Code2,
+        availability: "setup",
+        requiredAnyPermissions: ["integrations.manage", "organization.settings.manage"],
+      },
+      {
+        key: "installation",
+        label: "Installation",
+        href: "/app/onboarding/install",
+        icon: Link2,
+        availability: "setup",
+        requiredAnyPermissions: [
+          "integrations.read",
+          "integrations.manage",
+          "organization.settings.manage",
+        ],
+      },
+      {
+        key: "integrations",
+        label: "Integrations",
+        icon: Plug,
+        availability: "planned",
+        plannedPhaseNote: "Developer Integrations phase",
+        requiredAnyPermissions: ["integrations.read"],
+      },
+      {
+        key: "api-webhooks",
+        label: "API & Webhooks",
+        icon: Webhook,
+        availability: "planned",
+        plannedPhaseNote: "Developer API phase",
+        requiredAnyPermissions: ["integrations.manage"],
+      },
+    ],
+  },
+  {
+    id: "administration",
+    label: "Administration",
+    items: [
+      {
+        key: "team",
+        label: "Team",
+        href: "/app/settings/team",
+        icon: Users,
+        availability: "live",
+        requiredAnyPermissions: ["members.read", "members.manage"],
+      },
+      {
+        key: "roles",
+        label: "Roles",
+        href: "/app/settings/roles",
+        icon: KeyRound,
+        availability: "live",
+        requiredAnyPermissions: ["roles.read"],
+      },
+      {
+        key: "audit-logs",
+        label: "Audit Logs",
+        icon: ShieldCheck,
+        availability: "planned",
+        plannedPhaseNote: "Dedicated Audit Console phase",
+        requiredAnyPermissions: ["audit_logs.read"],
+      },
+      {
+        key: "settings",
+        label: "Settings",
+        href: "/app/onboarding/organization",
+        icon: Settings,
+        availability: "setup",
+        requiredAnyPermissions: ["organization.settings.manage", "organization.update"],
+      },
+      {
+        key: "billing",
+        label: "Billing & Usage",
+        icon: CreditCard,
+        availability: "planned",
+        plannedPhaseNote: "Billing phase",
+        requiredAnyPermissions: ["billing.read", "billing.manage"],
+      },
+    ],
+  },
+];
+
+export function filterNavigationGroups(user: UserProfile | null): AppNavGroup[] {
+  return APP_NAV_GROUPS.map((group) => ({
+    ...group,
+    items: group.items.filter((item) => hasAnyOrgPermission(user, item.requiredAnyPermissions)),
+  })).filter((group) => group.items.length > 0);
+}
+
+export function isNavItemActive(pathname: string, item: AppNavItem): boolean {
+  if (!item.href) return false;
+  if (item.exactMatch) {
+    return pathname === item.href;
+  }
+  return pathname === item.href || pathname.startsWith(`${item.href}/`);
+}

@@ -10,6 +10,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ConflictError
+from app.models.dashboard_events import AIExecutionEvent, OperationalEvent
 from app.models.knowledge import KnowledgeDocument, KnowledgeSource
 from app.models.onboarding import OrganizationOnboarding
 from app.models.onboarding_configs import AIAgentConfig, HumanSupportConfig, WidgetConfig
@@ -257,6 +258,74 @@ class OnboardingRepository:
             target_id=target_id,
             request_id=request_id,
             event_metadata=event_metadata,
+        )
+        self.session.add(event)
+        return event
+
+    def add_operational_event(
+        self,
+        *,
+        organization_id: UUID,
+        workspace_id: UUID | None = None,
+        event_type: str,
+        category: str,
+        outcome: str = "info",
+        actor_user_id: UUID | None = None,
+        subject_type: str,
+        subject_id: UUID | None = None,
+        summary: str,
+        event_metadata: dict[str, Any] | None = None,
+    ) -> OperationalEvent:
+        """Record an append-only operational milestone distinct from security audit logs."""
+        event = OperationalEvent(
+            organization_id=organization_id,
+            workspace_id=workspace_id,
+            event_type=event_type,
+            category=category,
+            outcome=outcome,
+            actor_user_id=actor_user_id,
+            subject_type=subject_type,
+            subject_id=subject_id,
+            summary=summary[:320],
+            event_metadata=event_metadata or {},
+        )
+        self.session.add(event)
+        return event
+
+    def add_ai_execution_event(
+        self,
+        *,
+        organization_id: UUID,
+        workspace_id: UUID | None = None,
+        actor_user_id: UUID | None = None,
+        source_context: str = "onboarding_test",
+        provider: str,
+        model_name: str,
+        status: str,
+        retrieval_status: str,
+        retrieved_chunks_count: int = 0,
+        latency_ms: int | None = None,
+        escalated: bool = False,
+        refused_due_to_insufficient_evidence: bool = False,
+        error_code: str | None = None,
+        error_message: str | None = None,
+    ) -> AIExecutionEvent:
+        """Record immutable AI runtime/test execution telemetry."""
+        event = AIExecutionEvent(
+            organization_id=organization_id,
+            workspace_id=workspace_id,
+            actor_user_id=actor_user_id,
+            source_context=source_context,
+            provider=provider,
+            model_name=model_name,
+            status=status,
+            retrieval_status=retrieval_status,
+            retrieved_chunks_count=retrieved_chunks_count,
+            latency_ms=latency_ms,
+            escalated=escalated,
+            refused_due_to_insufficient_evidence=refused_due_to_insufficient_evidence,
+            error_code=error_code,
+            error_message=error_message[:500] if error_message else None,
         )
         self.session.add(event)
         return event

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 from typing import Literal
 
@@ -53,6 +54,7 @@ class TestAgentExecutionResult:
     escalated: bool
     refused_due_to_insufficient_evidence: bool
     error: str | None
+    latency_ms: int | None = None
 
 
 def inspect_provider_capabilities(settings: Settings) -> list[ProviderCapabilityStatus]:
@@ -246,6 +248,7 @@ async def execute_onboarding_test_agent(
         f"Customer Question:\n{question}"
     )
 
+    started = time.perf_counter()
     try:
         client = genai.Client(api_key=api_key)
         response = await client.aio.models.generate_content(
@@ -257,6 +260,7 @@ async def execute_onboarding_test_agent(
                 max_output_tokens=600,
             ),
         )
+        elapsed_ms = max(1, round((time.perf_counter() - started) * 1000))
         text = (response.text or "").strip()
         if not text:
             text = ai_config.fallback_message
@@ -271,8 +275,10 @@ async def execute_onboarding_test_agent(
             escalated=False,
             refused_due_to_insufficient_evidence=False,
             error=None,
+            latency_ms=elapsed_ms,
         )
     except Exception as exc:
+        elapsed_ms = max(1, round((time.perf_counter() - started) * 1000))
         return TestAgentExecutionResult(
             executed=False,
             provider=ai_config.provider,
@@ -284,4 +290,5 @@ async def execute_onboarding_test_agent(
             escalated=False,
             refused_due_to_insufficient_evidence=False,
             error=f"Live AI execution failed ({type(exc).__name__}).",
+            latency_ms=elapsed_ms,
         )
