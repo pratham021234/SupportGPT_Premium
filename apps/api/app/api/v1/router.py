@@ -15,6 +15,8 @@ from app.api.v1.onboarding import router as onboarding_router
 from app.api.v1.platform import router as platform_router
 from app.api.v1.rbac import router as rbac_router
 from app.api.v1.realtime import router as realtime_router
+from app.api.v1.sla import router as sla_router
+from app.api.v1.tickets import router as tickets_router
 
 v1_router = APIRouter()
 v1_router.include_router(health_router, tags=["Health"])
@@ -25,6 +27,8 @@ v1_router.include_router(onboarding_router, tags=["Onboarding"])
 v1_router.include_router(invitations_router, tags=["Invitations"])
 v1_router.include_router(conversations_router, tags=["Conversations & Inbox"])
 v1_router.include_router(customers_router, tags=["Customer CRM"])
+v1_router.include_router(tickets_router, tags=["Tickets & Lifecycle"])
+v1_router.include_router(sla_router, tags=["SLAs, Calendars & Escalations"])
 v1_router.include_router(realtime_router, tags=["Real-Time Events"])
 v1_router.include_router(dashboard_router, tags=["Dashboard"])
 v1_router.include_router(platform_router, tags=["Platform Administration"])

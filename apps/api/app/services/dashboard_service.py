@@ -216,6 +216,7 @@ def _format_duration_seconds(seconds: float) -> str:
 def _build_support_kpis_spec(
     can_view_metrics: bool,
     stats: dict[str, int | float | None] | None = None,
+    ticket_stats: dict[str, int] | None = None,
 ) -> list[DashboardKpiMetric]:
     if not can_view_metrics:
         return []
@@ -228,6 +229,12 @@ def _build_support_kpis_spec(
     avg_frt = stats["avg_first_response_seconds"] if stats is not None else None
     res_rate = stats["resolution_rate"] if stats is not None else None
     has_convs = stats is not None
+    has_tickets = ticket_stats is not None
+    t_created = ticket_stats["tickets_created"] if ticket_stats is not None else None
+    t_open = ticket_stats["open_tickets"] if ticket_stats is not None else None
+    t_resolved = ticket_stats["resolved_tickets"] if ticket_stats is not None else None
+    t_risk = ticket_stats["sla_at_risk_tickets"] if ticket_stats is not None else None
+    sla_breaches = ticket_stats["sla_breaches"] if ticket_stats is not None else None
 
     specs: list[tuple[dict[str, Any], float | int | None, str | None, str | None]] = [
         (
@@ -397,16 +404,85 @@ def _build_support_kpis_spec(
                 "label": "SLA Breaches",
                 "unit": "breaches",
                 "window_type": "period",
-                "formula": "COUNT(sla_breach_events.id) WHERE breached_at IN [start_at, end_at]",
-                "data_source": "sla_policies + sla_breach_events (pending SLA module)",
-                "empty_behavior": (
-                    "Explicitly reports unavailable rather than zero before SLA rules exist."
+                "formula": (
+                    "COUNT(sla_execution_records.id) WHERE breached_at IN [start_at, end_at]"
                 ),
-                "detail_href": None,
+                "data_source": (
+                    "sla_policies + sla_execution_records"
+                    if has_tickets
+                    else "sla_policies + sla_execution_records (no policies/tickets yet)"
+                ),
+                "empty_behavior": (
+                    "Explicitly reports unavailable rather than zero before "
+                    "tickets or SLA policies exist."
+                ),
+                "detail_href": "/app/tickets?queue=sla_breached" if has_tickets else None,
             },
-            None,
-            None,
-            "SLA policy rules and breach timers are not yet instrumented.",
+            sla_breaches,
+            str(sla_breaches) if sla_breaches is not None else None,
+            None if has_tickets else "SLA policy rules and breach timers are not yet instrumented.",
+        ),
+        (
+            {
+                "key": "tickets_created",
+                "label": "Tickets Created",
+                "unit": "tickets",
+                "window_type": "period",
+                "formula": "COUNT(tickets.id) created within [start_at, end_at]",
+                "data_source": "tickets",
+                "empty_behavior": "Unavailable before first ticket or SLA policy.",
+                "detail_href": "/app/tickets" if has_tickets else None,
+            },
+            t_created,
+            str(t_created) if t_created is not None else None,
+            None if has_tickets else "No tickets or SLA policies recorded in this workspace yet.",
+        ),
+        (
+            {
+                "key": "open_tickets",
+                "label": "Open Tickets",
+                "unit": "tickets",
+                "window_type": "current_state",
+                "formula": (
+                    "COUNT(tickets.id) WHERE status IN ('new', 'open', 'pending', 'on_hold')"
+                ),
+                "data_source": "tickets",
+                "empty_behavior": "Unavailable before first ticket or SLA policy.",
+                "detail_href": "/app/tickets?queue=open" if has_tickets else None,
+            },
+            t_open,
+            str(t_open) if t_open is not None else None,
+            None if has_tickets else "No tickets or SLA policies recorded in this workspace yet.",
+        ),
+        (
+            {
+                "key": "resolved_tickets",
+                "label": "Resolved Tickets",
+                "unit": "tickets",
+                "window_type": "period",
+                "formula": "COUNT(tickets.id) WHERE resolved_at IN [start_at, end_at]",
+                "data_source": "tickets",
+                "empty_behavior": "Unavailable before first ticket or SLA policy.",
+                "detail_href": "/app/tickets" if has_tickets else None,
+            },
+            t_resolved,
+            str(t_resolved) if t_resolved is not None else None,
+            None if has_tickets else "No tickets or SLA policies recorded in this workspace yet.",
+        ),
+        (
+            {
+                "key": "sla_at_risk_tickets",
+                "label": "SLA At-Risk",
+                "unit": "tickets",
+                "window_type": "current_state",
+                "formula": "COUNT(DISTINCT ticket_id) WITH open SLA execution state = 'warning'",
+                "data_source": "sla_execution_records",
+                "empty_behavior": "Unavailable before first ticket or SLA policy.",
+                "detail_href": "/app/tickets?queue=sla_at_risk" if has_tickets else None,
+            },
+            t_risk,
+            str(t_risk) if t_risk is not None else None,
+            None if has_tickets else "No tickets or SLA policies recorded in this workspace yet.",
         ),
     ]
 
@@ -474,6 +550,13 @@ class DashboardService:
             return None
         return tenant.actor_id
 
+    def _scoped_user_for_tickets(self, tenant: TenantContext) -> UUID | None:
+        if self._authz.has_any_permission(
+            tenant.permissions, ("tickets.read_all", "analytics.read")
+        ):
+            return None
+        return tenant.actor_id
+
     async def _build_support_kpis_for_tenant(
         self,
         *,
@@ -487,15 +570,32 @@ class DashboardService:
         total_org_convs = await self._repo.count_total_org_conversations(
             tenant.organization_id, scoped_to_user_id=scoped_uid
         )
-        if total_org_convs == 0:
-            return _build_support_kpis_spec(True, None)
-        stats = await self._repo.get_conversation_kpi_aggregates(
-            tenant.organization_id,
-            start_at=window.start_at,
-            end_at=window.end_at,
-            scoped_to_user_id=scoped_uid,
+        conv_stats = (
+            await self._repo.get_conversation_kpi_aggregates(
+                tenant.organization_id,
+                start_at=window.start_at,
+                end_at=window.end_at,
+                scoped_to_user_id=scoped_uid,
+            )
+            if total_org_convs > 0
+            else None
         )
-        return _build_support_kpis_spec(True, stats)
+
+        scoped_ticket_uid = self._scoped_user_for_tickets(tenant)
+        tot_t, tot_p, tot_c = await self._repo.count_total_org_tickets_and_slas(
+            tenant.organization_id, scoped_to_user_id=scoped_ticket_uid
+        )
+        ticket_stats = (
+            await self._repo.get_ticket_and_sla_kpi_aggregates(
+                tenant.organization_id,
+                start_at=window.start_at,
+                end_at=window.end_at,
+                scoped_to_user_id=scoped_ticket_uid,
+            )
+            if (tot_t > 0 or tot_p > 0 or tot_c > 0)
+            else None
+        )
+        return _build_support_kpis_spec(True, conv_stats, ticket_stats)
 
     async def get_metrics(
         self,

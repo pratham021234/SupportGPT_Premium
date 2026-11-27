@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import Select, and_, case, func, or_, select
@@ -18,6 +19,7 @@ from app.models.organization_membership import OrganizationMembership
 from app.models.rbac_audit_event import RbacAuditEvent
 from app.models.role import Role
 from app.models.team_invitation import TeamInvitation
+from app.models.tickets import SlaExecutionRecord, SlaPolicy, Ticket
 from app.models.user import User
 from app.models.user_role_assignment import UserRoleAssignment
 from app.models.workspace import Workspace
@@ -550,3 +552,99 @@ class DashboardRepository:
             )
         ).one()
         return (int(row[0] or 0), int(row[1] or 0))
+
+    async def count_total_org_tickets_and_slas(
+        self,
+        organization_id: UUID,
+        *,
+        scoped_to_user_id: UUID | None = None,
+    ) -> tuple[int, int, int]:
+        """Return `(total_tickets, total_sla_policies, total_sla_clocks)` for KPI gating."""
+        ticket_filters: list[Any] = [
+            Ticket.organization_id == organization_id,
+            Ticket.archived_at.is_(None),
+        ]
+        if scoped_to_user_id is not None:
+            ticket_filters.append(Ticket.assigned_user_id == scoped_to_user_id)
+
+        total_tickets = await self._scalar_count(
+            select(func.count(Ticket.id)).where(*ticket_filters)
+        )
+        total_policies = await self._scalar_count(
+            select(func.count(SlaPolicy.id)).where(SlaPolicy.organization_id == organization_id)
+        )
+        sla_filters: list[Any] = [SlaExecutionRecord.organization_id == organization_id]
+        if scoped_to_user_id is not None:
+            sla_filters.append(
+                SlaExecutionRecord.ticket_id.in_(select(Ticket.id).where(*ticket_filters))
+            )
+        total_clocks = await self._scalar_count(
+            select(func.count(SlaExecutionRecord.id)).where(*sla_filters)
+        )
+        return (total_tickets, total_policies, total_clocks)
+
+    async def get_ticket_and_sla_kpi_aggregates(
+        self,
+        organization_id: UUID,
+        *,
+        start_at: datetime,
+        end_at: datetime,
+        scoped_to_user_id: UUID | None = None,
+    ) -> dict[str, int]:
+        """Compute tenant-isolated ticket & SLA KPIs scoped by reporting window and RBAC."""
+        ticket_filters: list[Any] = [
+            Ticket.organization_id == organization_id,
+            Ticket.archived_at.is_(None),
+        ]
+        if scoped_to_user_id is not None:
+            ticket_filters.append(Ticket.assigned_user_id == scoped_to_user_id)
+
+        tickets_created = await self._scalar_count(
+            select(func.count(Ticket.id)).where(
+                *ticket_filters,
+                Ticket.created_at >= start_at,
+                Ticket.created_at <= end_at,
+            )
+        )
+        open_tickets = await self._scalar_count(
+            select(func.count(Ticket.id)).where(
+                *ticket_filters,
+                Ticket.status.in_(("new", "open", "pending", "on_hold")),
+            )
+        )
+        resolved_tickets = await self._scalar_count(
+            select(func.count(Ticket.id)).where(
+                *ticket_filters,
+                Ticket.resolved_at.is_not(None),
+                Ticket.resolved_at >= start_at,
+                Ticket.resolved_at <= end_at,
+            )
+        )
+
+        accessible_ticket_subquery = select(Ticket.id).where(*ticket_filters)
+        sla_at_risk_tickets = await self._scalar_count(
+            select(func.count(func.distinct(SlaExecutionRecord.ticket_id))).where(
+                SlaExecutionRecord.organization_id == organization_id,
+                SlaExecutionRecord.state == "warning",
+                SlaExecutionRecord.completed_at.is_(None),
+                SlaExecutionRecord.ticket_id.in_(accessible_ticket_subquery),
+            )
+        )
+        sla_breaches = await self._scalar_count(
+            select(func.count(SlaExecutionRecord.id)).where(
+                SlaExecutionRecord.organization_id == organization_id,
+                SlaExecutionRecord.state == "breached",
+                SlaExecutionRecord.breached_at.is_not(None),
+                SlaExecutionRecord.breached_at >= start_at,
+                SlaExecutionRecord.breached_at <= end_at,
+                SlaExecutionRecord.ticket_id.in_(accessible_ticket_subquery),
+            )
+        )
+
+        return {
+            "tickets_created": tickets_created,
+            "open_tickets": open_tickets,
+            "resolved_tickets": resolved_tickets,
+            "sla_at_risk_tickets": sla_at_risk_tickets,
+            "sla_breaches": sla_breaches,
+        }

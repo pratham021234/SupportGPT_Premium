@@ -121,3 +121,13 @@ Once persisted Inbox records exist (`COUNT(conversations.id) > 0` for the caller
 - **Unchanged Honest Boundaries**: Empty organizations still report `unavailable`, and `csat_score` + `sla_breach_count` remain `unavailable` until CSAT/SLA modules are implemented.
 - **Trends & Workload**: `trends.channel_distribution` and `trends.series[].conversations_created` / `conversations_resolved` activate automatically, alongside `team_workload.assigned_conversations_count` & `unassigned_conversations_count`.
 
+---
+
+## 6. Prompt 7 Live Ticket & SLA Telemetry Transition
+
+Once persisted Ticket or SLA records exist (`COUNT(tickets) > 0` or `COUNT(sla_policies) > 0` or `COUNT(sla_execution_records) > 0` within the actor's permission scope):
+- **Activated KPIs (`data_status = "available"`)**: `sla_breach_count`, `tickets_created`, `open_tickets`, `resolved_tickets`, and `sla_at_risk_tickets` transition dynamically from `"unavailable"` to live PostgreSQL counts scoped by `organization_id` (and `assigned_user_id` for agents lacking `tickets.read_all` / `analytics.read`).
+- **Cache Epoch Invalidation**: Ticket, SLA clock/policy, and Escalation mutations bump `dashboard:v1:orgver:{organization_id}` so cached KPI/overview payloads invalidate immediately without cross-tenant interference.
+- **Empty Organization Integrity**: Organizations without tickets or SLA policies still preserve `"unavailable"` on those metrics rather than fabricating zeroes, and `csat_score` remains `"unavailable"` until CSAT is implemented.
+
+

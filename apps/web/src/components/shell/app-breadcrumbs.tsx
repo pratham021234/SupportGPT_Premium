@@ -16,6 +16,11 @@ const ROUTE_CRUMBS: Record<string, Crumb[]> = {
     { label: "Support Operations" },
     { label: "Inbox" },
   ],
+  "/app/tickets": [
+    { label: "Workspace", href: "/app" },
+    { label: "Support Operations" },
+    { label: "Tickets" },
+  ],
   "/app/customers": [
     { label: "Workspace", href: "/app" },
     { label: "Support Operations" },
@@ -31,6 +36,23 @@ const ROUTE_CRUMBS: Record<string, Crumb[]> = {
     { label: "Administration" },
     { label: "Roles & Permissions" },
   ],
+  "/app/settings/sla": [
+    { label: "Workspace", href: "/app" },
+    { label: "Administration" },
+    { label: "SLA Policies" },
+  ],
+  "/app/settings/sla/calendars": [
+    { label: "Workspace", href: "/app" },
+    { label: "Administration" },
+    { label: "SLA Policies", href: "/app/settings/sla" },
+    { label: "Business Calendars" },
+  ],
+  "/app/settings/sla/escalations": [
+    { label: "Workspace", href: "/app" },
+    { label: "Administration" },
+    { label: "SLA Policies", href: "/app/settings/sla" },
+    { label: "Escalation Rules" },
+  ],
 };
 
 export function AppBreadcrumbs() {
@@ -39,6 +61,13 @@ export function AppBreadcrumbs() {
   let crumbs: Crumb[];
   if (ROUTE_CRUMBS[pathname]) {
     crumbs = ROUTE_CRUMBS[pathname]!;
+  } else if (pathname.startsWith("/app/tickets/")) {
+    crumbs = [
+      { label: "Workspace", href: "/app" },
+      { label: "Support Operations" },
+      { label: "Tickets", href: "/app/tickets" },
+      { label: "Ticket Detail" },
+    ];
   } else if (pathname.startsWith("/app/customers/")) {
     crumbs = [
       { label: "Workspace", href: "/app" },

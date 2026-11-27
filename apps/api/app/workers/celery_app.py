@@ -15,7 +15,11 @@ def create_celery_app() -> Celery:
         "supportgpt",
         broker=settings.CELERY_BROKER_URL,
         backend=settings.CELERY_RESULT_BACKEND,
-        include=["app.workers.tasks.system", "app.workers.tasks.knowledge"],
+        include=[
+            "app.workers.tasks.system",
+            "app.workers.tasks.knowledge",
+            "app.workers.tasks.sla",
+        ],
     )
     app.conf.update(
         task_serializer="json",
@@ -31,6 +35,17 @@ def create_celery_app() -> Celery:
             Queue("rag"),
             Queue("evals"),
         ),
+        task_routes={
+            "knowledge.*": {"queue": "rag"},
+            "evals.*": {"queue": "evals"},
+            "sla.*": {"queue": "default"},
+        },
+        beat_schedule={
+            "sla-periodic-evaluation": {
+                "task": "sla.evaluate_tickets_and_escalations",
+                "schedule": 60.0,
+            }
+        },
         broker_connection_retry_on_startup=True,
     )
     return app

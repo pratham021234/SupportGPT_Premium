@@ -2,8 +2,9 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, Building2, Clock, Mail, MessageSquare, Phone, Save } from "lucide-react";
+import { ArrowLeft, Building2, Clock, Mail, MessageSquare, Phone, Save, Ticket } from "lucide-react";
 import { ActionButton as Button } from "@/components/ui/button";
+import { SlaStateBadge, TicketPriorityBadge, TicketStatusBadge } from "@/components/tickets/ticket-badges";
 import { apiClient, ApiClientError } from "@/lib/api-client";
 import { hasOrgPermission } from "@/lib/rbac";
 import { useAuth } from "@/providers/auth-provider";
@@ -13,6 +14,7 @@ import type {
   CustomerStatus,
   CustomerSummary,
 } from "@/types/inbox";
+import type { TicketSummary } from "@/types/tickets";
 
 interface CustomerProfileViewProps {
   customerId: string;
@@ -24,6 +26,7 @@ export function CustomerProfileView({ customerId }: CustomerProfileViewProps) {
 
   const [customer, setCustomer] = useState<CustomerSummary | null>(null);
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  const [tickets, setTickets] = useState<TicketSummary[]>([]);
   const [activity, setActivity] = useState<CustomerActivityItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -47,6 +50,12 @@ export function CustomerProfileView({ customerId }: CustomerProfileViewProps) {
           apiClient.fetchCustomerConversations(customerId, { limit: 25 }, signal),
           apiClient.fetchCustomerActivity(customerId, { limit: 25 }, signal),
         ]);
+        try {
+          const tktRes = await apiClient.fetchTickets({ customer_id: customerId, limit: 25 }, signal);
+          setTickets(tktRes.items);
+        } catch {
+          setTickets([]);
+        }
         setCustomer(cust);
         setDisplayName(cust.display_name);
         setEmail(cust.email ?? "");
@@ -261,6 +270,38 @@ export function CustomerProfileView({ customerId }: CustomerProfileViewProps) {
                     <span className="shrink-0 rounded-full bg-elevated px-2.5 py-0.5 text-[11px] font-medium capitalize text-ink-secondary">
                       {conv.status}
                     </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="rounded-2xl border border-line bg-surface p-5 shadow-sg-xs">
+            <h2 className="flex items-center gap-2 text-sm font-semibold text-ink mb-3">
+              <Ticket className="h-4 w-4 text-accent" />
+              <span>Support Tickets ({tickets.length})</span>
+            </h2>
+
+            {tickets.length === 0 ? (
+              <p className="text-xs text-ink-muted">No support tickets recorded for this customer.</p>
+            ) : (
+              <div className="divide-y divide-line">
+                {tickets.map((t) => (
+                  <div key={t.id} className="flex items-center justify-between gap-3 py-3 text-xs">
+                    <div className="min-w-0 space-y-1">
+                      <Link
+                        href={`/app/tickets/${t.id}`}
+                        className="font-semibold text-ink hover:text-accent hover:underline"
+                      >
+                        <span className="font-mono text-accent mr-2">{t.reference_code}</span>
+                        {t.subject}
+                      </Link>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <TicketPriorityBadge priority={t.priority} />
+                        <SlaStateBadge state={t.sla_summary_state} />
+                      </div>
+                    </div>
+                    <TicketStatusBadge status={t.status} />
                   </div>
                 ))}
               </div>

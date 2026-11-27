@@ -248,7 +248,7 @@ describe("Prompt 6: Inbox Workspace, Customer CRM & Activated Navigation", () =>
     vi.spyOn(apiClient, "fetchRealtimeStatus").mockRejectedValue(new Error("Offline test fallback"));
   });
 
-  it("activates Inbox and Customers live navigation links and breadcrumbs while leaving Tickets planned", () => {
+  it("activates Inbox, Tickets, and Customers live navigation links while keeping Billing planned", () => {
     currentPathname = "/app/customers/cust-1";
     render(
       <AppShell>
@@ -257,10 +257,11 @@ describe("Prompt 6: Inbox Workspace, Customer CRM & Activated Navigation", () =>
     );
 
     const inboxLink = screen.getByRole("link", { name: "Inbox" });
+    const ticketsLink = screen.getByRole("link", { name: "Tickets" });
     const customersLink = screen.getAllByRole("link", { name: "Customers" })[0];
     expect(inboxLink).toHaveAttribute("href", "/app/inbox");
+    expect(ticketsLink).toHaveAttribute("href", "/app/tickets");
     expect(customersLink).toHaveAttribute("href", "/app/customers");
-    expect(screen.getByText("Tickets")).toBeInTheDocument();
     expect(screen.getByText("Customer Profile")).toBeInTheDocument();
 
     currentPathname = "/app/inbox";

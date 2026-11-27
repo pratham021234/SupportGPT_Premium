@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeft, KeyRound, LogOut, ShieldCheck, Sparkles, Users } from "lucide-react";
+import { ArrowLeft, KeyRound, LogOut, ShieldCheck, Sparkles, Timer, Users } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import type { ReactNode } from "react";
@@ -23,6 +23,12 @@ export function WorkspaceSettingsShell({ children }: { children: ReactNode }) {
 
   const canViewMembers = hasOrgPermission(user, "members.read");
   const canViewRoles = hasOrgPermission(user, "roles.read");
+  const canViewSla = hasAnyOrgPermission(user, [
+    "sla.read",
+    "sla.manage",
+    "escalations.read",
+    "escalations.manage",
+  ]);
   const canViewOnboarding = hasAnyOrgPermission(user, [
     "organization.settings.manage",
     "organization.update",
@@ -66,6 +72,16 @@ export function WorkspaceSettingsShell({ children }: { children: ReactNode }) {
             label: "Roles & Permissions",
             icon: KeyRound,
             active: pathname.startsWith("/app/settings/roles"),
+          },
+        ]
+      : []),
+    ...(canViewSla
+      ? [
+          {
+            href: "/app/settings/sla",
+            label: "SLA & Escalations",
+            icon: Timer,
+            active: pathname.startsWith("/app/settings/sla"),
           },
         ]
       : []),

@@ -258,8 +258,9 @@ class AuthorizationService:
                 if policy.effect == "allow":
                     matching_allows.append(policy)
 
-        if resource.resource_type == "conversations":
-            return self._evaluate_conversation_access(
+        if resource.resource_type in {"conversations", "tickets"}:
+            return self._evaluate_scoped_support_access(
+                resource_prefix=resource.resource_type,
                 actor_user_id=actor_user_id,
                 perms=perms,
                 resource=resource,
@@ -289,8 +290,9 @@ class AuthorizationService:
         )
 
     @staticmethod
-    def _evaluate_conversation_access(
+    def _evaluate_scoped_support_access(
         *,
+        resource_prefix: str,
         actor_user_id: UUID,
         perms: frozenset[str],
         resource: ResourceContext,
@@ -300,26 +302,29 @@ class AuthorizationService:
         is_assigned_or_owned = (
             actor_user_id in resource.assigned_user_ids or resource.owner_user_id == actor_user_id
         )
+        read_all_perm = f"{resource_prefix}.read_all"
+        read_assigned_perm = f"{resource_prefix}.read_assigned"
+        read_base_perm = f"{resource_prefix}.read"
 
         if resource.action in {"read", "read_all", "read_assigned"}:
-            if "conversations.read_all" in perms:
+            if read_all_perm in perms:
                 return AccessDecision(
                     allowed=True,
-                    reason="Authorized via conversations.read_all.",
-                    required_permission="conversations.read_all",
+                    reason=f"Authorized via {read_all_perm}.",
+                    required_permission=read_all_perm,
                 )
             if resource.action == "read_all":
                 return AccessDecision(
                     allowed=False,
-                    reason="Missing required permission conversations.read_all.",
-                    required_permission="conversations.read_all",
+                    reason=f"Missing required permission {read_all_perm}.",
+                    required_permission=read_all_perm,
                 )
-            if "conversations.read" in perms or "conversations.read_assigned" in perms:
+            if read_base_perm in perms or read_assigned_perm in perms:
                 if is_assigned_or_owned:
                     return AccessDecision(
                         allowed=True,
-                        reason="Authorized for assigned or owned conversation.",
-                        required_permission="conversations.read_assigned",
+                        reason=f"Authorized for assigned or owned {resource_prefix} record.",
+                        required_permission=read_assigned_perm,
                     )
                 if matching_allows:
                     return AccessDecision(
@@ -330,8 +335,8 @@ class AuthorizationService:
                     )
                 return AccessDecision(
                     allowed=False,
-                    reason="Conversation is not assigned to the actor.",
-                    required_permission="conversations.read_all",
+                    reason=f"{resource_prefix.capitalize()} record is not assigned to the actor.",
+                    required_permission=read_all_perm,
                 )
 
         if required_perm in perms:
@@ -341,7 +346,7 @@ class AuthorizationService:
                     reason=f"Authorized via permission {required_perm}.",
                     required_permission=required_perm,
                 )
-            if "conversations.read_all" in perms or is_assigned_or_owned:
+            if read_all_perm in perms or is_assigned_or_owned:
                 return AccessDecision(
                     allowed=True,
                     reason=f"Authorized via permission {required_perm}.",
@@ -356,8 +361,8 @@ class AuthorizationService:
                 )
             return AccessDecision(
                 allowed=False,
-                reason="Conversation action requires assignment or conversations.read_all.",
-                required_permission="conversations.read_all",
+                reason=f"Action requires assignment or {read_all_perm}.",
+                required_permission=read_all_perm,
             )
 
         if matching_allows:

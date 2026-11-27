@@ -80,6 +80,40 @@ import type {
   RealtimeStatusResponse,
   ResolutionType,
 } from "@/types/inbox";
+import type {
+  BusinessCalendarResponse,
+  BusinessCalendarsListResponse,
+  CalendarHolidayItem,
+  EscalationActionType,
+  EscalationClockFilter,
+  EscalationExecutionsListResponse,
+  EscalationRuleResponse,
+  EscalationRulesListResponse,
+  EscalationRunEvaluationResponse,
+  EscalationTriggerType,
+  LinkedConversationBrief,
+  LinkedTicketBrief,
+  SlaDeadlinePreviewRequest,
+  SlaDeadlinePreviewResponse,
+  SlaExecutionsListResponse,
+  SlaPoliciesListResponse,
+  SlaPolicyResponse,
+  SlaReopenMode,
+  SlaRuntimeStatusResponse,
+  SlaTimingMode,
+  TicketCommentItem,
+  TicketCommentsListResponse,
+  TicketCreatePayload,
+  TicketDetailResponse,
+  TicketFiltersMetadataResponse,
+  TicketFromConversationPayload,
+  TicketPriority,
+  TicketQueueKey,
+  TicketQueuesResponse,
+  TicketsListResponse,
+  TicketSummary,
+  WorkingInterval,
+} from "@/types/tickets";
 
 export class ApiClientError extends Error {
   readonly status: number;
@@ -1236,6 +1270,548 @@ export function fetchRealtimeStatus(
   });
 }
 
+// ---------------------------------------------------------------------------
+// Enterprise Tickets, Lifecycle, SLA Policies & Escalations (Prompt 7)
+// ---------------------------------------------------------------------------
+
+export function fetchTickets(
+  params: {
+    queue?: TicketQueueKey;
+    status?: string;
+    priority?: string;
+    category?: string;
+    assigned_to?: string;
+    customer_id?: string;
+    source?: string;
+    sla_state?: string;
+    search?: string;
+    sort?: string;
+    limit?: number;
+    offset?: number;
+  } = {},
+  signal?: AbortSignal,
+): Promise<TicketsListResponse> {
+  const qs = new URLSearchParams();
+  if (params.queue) qs.set("queue", params.queue);
+  if (params.status) qs.set("status", params.status);
+  if (params.priority) qs.set("priority", params.priority);
+  if (params.category) qs.set("category", params.category);
+  if (params.assigned_to) qs.set("assigned_to", params.assigned_to);
+  if (params.customer_id) qs.set("customer_id", params.customer_id);
+  if (params.source) qs.set("source", params.source);
+  if (params.sla_state) qs.set("sla_state", params.sla_state);
+  if (params.search) qs.set("search", params.search);
+  if (params.sort) qs.set("sort", params.sort);
+  if (params.limit !== undefined) qs.set("limit", String(params.limit));
+  if (params.offset !== undefined) qs.set("offset", String(params.offset));
+  const q = qs.toString();
+  return apiFetch<TicketsListResponse>(`/api/v1/tickets${q ? `?${q}` : ""}`, {
+    method: "GET",
+    signal,
+  });
+}
+
+export function fetchTicketQueues(signal?: AbortSignal): Promise<TicketQueuesResponse> {
+  return apiFetch<TicketQueuesResponse>("/api/v1/tickets/queues", { method: "GET", signal });
+}
+
+export function fetchTicketFilters(signal?: AbortSignal): Promise<TicketFiltersMetadataResponse> {
+  return apiFetch<TicketFiltersMetadataResponse>("/api/v1/tickets/filters", {
+    method: "GET",
+    signal,
+  });
+}
+
+export function getTicketsExportUrl(
+  params: { queue?: string; status?: string; priority?: string; sla_state?: string } = {},
+): string {
+  const qs = new URLSearchParams();
+  if (params.queue) qs.set("queue", params.queue);
+  if (params.status) qs.set("status", params.status);
+  if (params.priority) qs.set("priority", params.priority);
+  if (params.sla_state) qs.set("sla_state", params.sla_state);
+  const q = qs.toString();
+  const baseUrl = env.NEXT_PUBLIC_API_BASE_URL.replace(/\/$/, "");
+  return `${baseUrl}/api/v1/tickets/export${q ? `?${q}` : ""}`;
+}
+
+export async function createTicket(payload: TicketCreatePayload): Promise<TicketDetailResponse> {
+  await ensureCsrfToken();
+  return apiFetch<TicketDetailResponse>("/api/v1/tickets", {
+    method: "POST",
+    includeCsrf: true,
+    headers: {
+      "Content-Type": "application/json",
+      ...(payload.idempotency_key ? { "Idempotency-Key": payload.idempotency_key } : {}),
+    },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchTicketDetail(
+  ticketId: string,
+  signal?: AbortSignal,
+): Promise<TicketDetailResponse> {
+  return apiFetch<TicketDetailResponse>(`/api/v1/tickets/${encodeURIComponent(ticketId)}`, {
+    method: "GET",
+    signal,
+  });
+}
+
+export async function updateTicket(
+  ticketId: string,
+  payload: {
+    subject?: string;
+    description?: string;
+    priority?: TicketPriority;
+    category?: string | null;
+    subcategory?: string | null;
+    expected_version?: number;
+  },
+): Promise<TicketSummary> {
+  await ensureCsrfToken();
+  return apiFetch<TicketSummary>(`/api/v1/tickets/${encodeURIComponent(ticketId)}`, {
+    method: "PATCH",
+    includeCsrf: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function assignTicket(
+  ticketId: string,
+  payload: {
+    assigned_user_id?: string | null;
+    assigned_role_id?: string | null;
+    reason?: string;
+    expected_version?: number;
+  },
+): Promise<TicketSummary> {
+  await ensureCsrfToken();
+  return apiFetch<TicketSummary>(`/api/v1/tickets/${encodeURIComponent(ticketId)}/assign`, {
+    method: "POST",
+    includeCsrf: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function transitionTicketStatus(
+  ticketId: string,
+  payload: {
+    target_status: "new" | "open" | "pending" | "on_hold";
+    reason?: string;
+    expected_version?: number;
+  },
+): Promise<TicketSummary> {
+  await ensureCsrfToken();
+  return apiFetch<TicketSummary>(`/api/v1/tickets/${encodeURIComponent(ticketId)}/transition`, {
+    method: "POST",
+    includeCsrf: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function resolveTicket(
+  ticketId: string,
+  payload: {
+    resolution_summary: string;
+    resolution_code?: string;
+    expected_version?: number;
+  },
+): Promise<TicketSummary> {
+  await ensureCsrfToken();
+  return apiFetch<TicketSummary>(`/api/v1/tickets/${encodeURIComponent(ticketId)}/resolve`, {
+    method: "POST",
+    includeCsrf: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function closeTicket(
+  ticketId: string,
+  payload: { close_note?: string; expected_version?: number },
+): Promise<TicketSummary> {
+  await ensureCsrfToken();
+  return apiFetch<TicketSummary>(`/api/v1/tickets/${encodeURIComponent(ticketId)}/close`, {
+    method: "POST",
+    includeCsrf: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function reopenTicket(
+  ticketId: string,
+  payload: { reason: string; expected_version?: number },
+): Promise<TicketSummary> {
+  await ensureCsrfToken();
+  return apiFetch<TicketSummary>(`/api/v1/tickets/${encodeURIComponent(ticketId)}/reopen`, {
+    method: "POST",
+    includeCsrf: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchTicketComments(
+  ticketId: string,
+  params: { limit?: number; offset?: number } = {},
+  signal?: AbortSignal,
+): Promise<TicketCommentsListResponse> {
+  const qs = new URLSearchParams();
+  if (params.limit !== undefined) qs.set("limit", String(params.limit));
+  if (params.offset !== undefined) qs.set("offset", String(params.offset));
+  const q = qs.toString();
+  return apiFetch<TicketCommentsListResponse>(
+    `/api/v1/tickets/${encodeURIComponent(ticketId)}/comments${q ? `?${q}` : ""}`,
+    { method: "GET", signal },
+  );
+}
+
+export async function postTicketReply(
+  ticketId: string,
+  payload: { body: string; idempotency_key?: string; deliver_via_conversation_id?: string | null },
+): Promise<TicketCommentItem> {
+  await ensureCsrfToken();
+  return apiFetch<TicketCommentItem>(`/api/v1/tickets/${encodeURIComponent(ticketId)}/comments`, {
+    method: "POST",
+    includeCsrf: true,
+    headers: {
+      "Content-Type": "application/json",
+      ...(payload.idempotency_key ? { "Idempotency-Key": payload.idempotency_key } : {}),
+    },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function postTicketInternalNote(
+  ticketId: string,
+  payload: { body: string; idempotency_key?: string },
+): Promise<TicketCommentItem> {
+  await ensureCsrfToken();
+  return apiFetch<TicketCommentItem>(`/api/v1/tickets/${encodeURIComponent(ticketId)}/notes`, {
+    method: "POST",
+    includeCsrf: true,
+    headers: {
+      "Content-Type": "application/json",
+      ...(payload.idempotency_key ? { "Idempotency-Key": payload.idempotency_key } : {}),
+    },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function linkConversationToTicket(
+  ticketId: string,
+  payload: { conversation_id: string; link_type?: "primary" | "related"; expected_version?: number },
+): Promise<LinkedConversationBrief[]> {
+  await ensureCsrfToken();
+  return apiFetch<LinkedConversationBrief[]>(
+    `/api/v1/tickets/${encodeURIComponent(ticketId)}/links/conversations`,
+    {
+      method: "POST",
+      includeCsrf: true,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export async function unlinkConversationFromTicket(
+  ticketId: string,
+  conversationId: string,
+): Promise<void> {
+  await ensureCsrfToken();
+  await apiFetch<void>(
+    `/api/v1/tickets/${encodeURIComponent(ticketId)}/links/conversations/${encodeURIComponent(conversationId)}`,
+    {
+      method: "DELETE",
+      includeCsrf: true,
+    },
+  );
+}
+
+export function fetchConversationLinkedTickets(
+  conversationId: string,
+  signal?: AbortSignal,
+): Promise<LinkedTicketBrief[]> {
+  return apiFetch<LinkedTicketBrief[]>(
+    `/api/v1/conversations/${encodeURIComponent(conversationId)}/tickets`,
+    { method: "GET", signal },
+  );
+}
+
+export async function createTicketFromConversation(
+  conversationId: string,
+  payload: TicketFromConversationPayload,
+): Promise<TicketDetailResponse> {
+  await ensureCsrfToken();
+  return apiFetch<TicketDetailResponse>(
+    `/api/v1/conversations/${encodeURIComponent(conversationId)}/tickets`,
+    {
+      method: "POST",
+      includeCsrf: true,
+      headers: {
+        "Content-Type": "application/json",
+        ...(payload.idempotency_key ? { "Idempotency-Key": payload.idempotency_key } : {}),
+      },
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export function fetchSlaCalendars(signal?: AbortSignal): Promise<BusinessCalendarsListResponse> {
+  return apiFetch<BusinessCalendarsListResponse>("/api/v1/sla/calendars", {
+    method: "GET",
+    signal,
+  });
+}
+
+export async function createSlaCalendar(payload: {
+  name: string;
+  description?: string;
+  timezone: string;
+  is_active?: boolean;
+  is_default?: boolean;
+  weekly_schedule: Record<string, WorkingInterval[]>;
+}): Promise<BusinessCalendarResponse> {
+  await ensureCsrfToken();
+  return apiFetch<BusinessCalendarResponse>("/api/v1/sla/calendars", {
+    method: "POST",
+    includeCsrf: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateSlaCalendar(
+  calendarId: string,
+  payload: {
+    name?: string;
+    description?: string;
+    timezone?: string;
+    is_active?: boolean;
+    is_default?: boolean;
+    weekly_schedule?: Record<string, WorkingInterval[]>;
+    expected_version?: number;
+  },
+): Promise<BusinessCalendarResponse> {
+  await ensureCsrfToken();
+  return apiFetch<BusinessCalendarResponse>(
+    `/api/v1/sla/calendars/${encodeURIComponent(calendarId)}`,
+    {
+      method: "PATCH",
+      includeCsrf: true,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export async function addCalendarHoliday(
+  calendarId: string,
+  payload: {
+    holiday_date: string;
+    name: string;
+    is_closed: boolean;
+    override_intervals?: WorkingInterval[];
+  },
+): Promise<CalendarHolidayItem> {
+  await ensureCsrfToken();
+  return apiFetch<CalendarHolidayItem>(
+    `/api/v1/sla/calendars/${encodeURIComponent(calendarId)}/holidays`,
+    {
+      method: "POST",
+      includeCsrf: true,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export async function deleteCalendarHoliday(
+  calendarId: string,
+  holidayId: string,
+): Promise<void> {
+  await ensureCsrfToken();
+  await apiFetch<void>(
+    `/api/v1/sla/calendars/${encodeURIComponent(calendarId)}/holidays/${encodeURIComponent(holidayId)}`,
+    { method: "DELETE", includeCsrf: true },
+  );
+}
+
+export function fetchSlaPolicies(signal?: AbortSignal): Promise<SlaPoliciesListResponse> {
+  return apiFetch<SlaPoliciesListResponse>("/api/v1/sla/policies", { method: "GET", signal });
+}
+
+export async function createSlaPolicy(payload: {
+  name: string;
+  description?: string;
+  is_active?: boolean;
+  priority?: TicketPriority | null;
+  category?: string | null;
+  first_response_minutes?: number | null;
+  resolution_minutes: number;
+  warning_threshold_percent?: number;
+  timing_mode?: SlaTimingMode;
+  pause_on_pending?: boolean;
+  pause_on_on_hold?: boolean;
+  reopen_sla_mode?: SlaReopenMode;
+  calendar_id?: string | null;
+}): Promise<SlaPolicyResponse> {
+  await ensureCsrfToken();
+  return apiFetch<SlaPolicyResponse>("/api/v1/sla/policies", {
+    method: "POST",
+    includeCsrf: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateSlaPolicy(
+  policyId: string,
+  payload: {
+    name?: string;
+    description?: string;
+    is_active?: boolean;
+    priority?: TicketPriority | null;
+    category?: string | null;
+    first_response_minutes?: number | null;
+    resolution_minutes?: number;
+    warning_threshold_percent?: number;
+    timing_mode?: SlaTimingMode;
+    pause_on_pending?: boolean;
+    pause_on_on_hold?: boolean;
+    reopen_sla_mode?: SlaReopenMode;
+    calendar_id?: string | null;
+  },
+): Promise<SlaPolicyResponse> {
+  await ensureCsrfToken();
+  return apiFetch<SlaPolicyResponse>(`/api/v1/sla/policies/${encodeURIComponent(policyId)}`, {
+    method: "PATCH",
+    includeCsrf: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function previewSlaDeadlines(
+  payload: SlaDeadlinePreviewRequest,
+): Promise<SlaDeadlinePreviewResponse> {
+  await ensureCsrfToken();
+  return apiFetch<SlaDeadlinePreviewResponse>("/api/v1/sla/preview", {
+    method: "POST",
+    includeCsrf: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchSlaExecutions(
+  params: { ticket_id?: string; state?: string; limit?: number; offset?: number } = {},
+  signal?: AbortSignal,
+): Promise<SlaExecutionsListResponse> {
+  const qs = new URLSearchParams();
+  if (params.ticket_id) qs.set("ticket_id", params.ticket_id);
+  if (params.state) qs.set("state", params.state);
+  if (params.limit !== undefined) qs.set("limit", String(params.limit));
+  if (params.offset !== undefined) qs.set("offset", String(params.offset));
+  const q = qs.toString();
+  return apiFetch<SlaExecutionsListResponse>(`/api/v1/sla/executions${q ? `?${q}` : ""}`, {
+    method: "GET",
+    signal,
+  });
+}
+
+export function fetchSlaRuntimeStatus(signal?: AbortSignal): Promise<SlaRuntimeStatusResponse> {
+  return apiFetch<SlaRuntimeStatusResponse>("/api/v1/sla/runtime-status", {
+    method: "GET",
+    signal,
+  });
+}
+
+export function fetchEscalationRules(signal?: AbortSignal): Promise<EscalationRulesListResponse> {
+  return apiFetch<EscalationRulesListResponse>("/api/v1/escalations/rules", {
+    method: "GET",
+    signal,
+  });
+}
+
+export async function createEscalationRule(payload: {
+  name: string;
+  description?: string;
+  is_active?: boolean;
+  trigger_type: EscalationTriggerType;
+  clock_type: EscalationClockFilter;
+  delay_minutes?: number;
+  priority_filter?: TicketPriority[];
+  category_filter?: string[];
+  action_type: EscalationActionType;
+  target_user_id?: string | null;
+  target_role_id?: string | null;
+  target_priority?: TicketPriority | null;
+}): Promise<EscalationRuleResponse> {
+  await ensureCsrfToken();
+  return apiFetch<EscalationRuleResponse>("/api/v1/escalations/rules", {
+    method: "POST",
+    includeCsrf: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateEscalationRule(
+  ruleId: string,
+  payload: {
+    name?: string;
+    description?: string;
+    is_active?: boolean;
+    trigger_type?: EscalationTriggerType;
+    clock_type?: EscalationClockFilter;
+    delay_minutes?: number;
+    priority_filter?: TicketPriority[];
+    category_filter?: string[];
+    action_type?: EscalationActionType;
+    target_user_id?: string | null;
+    target_role_id?: string | null;
+    target_priority?: TicketPriority | null;
+  },
+): Promise<EscalationRuleResponse> {
+  await ensureCsrfToken();
+  return apiFetch<EscalationRuleResponse>(`/api/v1/escalations/rules/${encodeURIComponent(ruleId)}`, {
+    method: "PATCH",
+    includeCsrf: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchEscalationExecutions(
+  params: { ticket_id?: string; status?: string; limit?: number; offset?: number } = {},
+  signal?: AbortSignal,
+): Promise<EscalationExecutionsListResponse> {
+  const qs = new URLSearchParams();
+  if (params.ticket_id) qs.set("ticket_id", params.ticket_id);
+  if (params.status) qs.set("status", params.status);
+  if (params.limit !== undefined) qs.set("limit", String(params.limit));
+  if (params.offset !== undefined) qs.set("offset", String(params.offset));
+  const q = qs.toString();
+  return apiFetch<EscalationExecutionsListResponse>(
+    `/api/v1/escalations/executions${q ? `?${q}` : ""}`,
+    { method: "GET", signal },
+  );
+}
+
+export async function evaluateEscalations(): Promise<EscalationRunEvaluationResponse> {
+  await ensureCsrfToken();
+  return apiFetch<EscalationRunEvaluationResponse>("/api/v1/escalations/evaluate", {
+    method: "POST",
+    includeCsrf: true,
+  });
+}
+
 export const apiClient = {
   fetchDashboardOverview,
   fetchDashboardMetrics,
@@ -1270,5 +1846,40 @@ export const apiClient = {
   fetchCustomerActivity,
   getCustomersExportUrl,
   fetchRealtimeStatus,
+  fetchTickets,
+  fetchTicketQueues,
+  fetchTicketFilters,
+  getTicketsExportUrl,
+  createTicket,
+  fetchTicketDetail,
+  updateTicket,
+  assignTicket,
+  transitionTicketStatus,
+  resolveTicket,
+  closeTicket,
+  reopenTicket,
+  fetchTicketComments,
+  postTicketReply,
+  postTicketInternalNote,
+  linkConversationToTicket,
+  unlinkConversationFromTicket,
+  fetchConversationLinkedTickets,
+  createTicketFromConversation,
+  fetchSlaCalendars,
+  createSlaCalendar,
+  updateSlaCalendar,
+  addCalendarHoliday,
+  deleteCalendarHoliday,
+  fetchSlaPolicies,
+  createSlaPolicy,
+  updateSlaPolicy,
+  previewSlaDeadlines,
+  fetchSlaExecutions,
+  fetchSlaRuntimeStatus,
+  fetchEscalationRules,
+  createEscalationRule,
+  updateEscalationRule,
+  fetchEscalationExecutions,
+  evaluateEscalations,
 };
 

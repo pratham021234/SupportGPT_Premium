@@ -86,3 +86,9 @@ Future prompts will introduce modules incrementally onto this foundation:
 - **Customer CRM Foundation** (`apps/api/app/services/customer_service.py`, `apps/web/src/app/app/customers`): Safe identity resolution, anonymous visitor tracking, custom scalar metadata validation, activity timelines, and formula-safe CSV exports.
 - **Real-Time SSE & Polling Fallback** (`apps/api/app/services/realtime_broker.py`, `apps/api/app/api/v1/realtime.py`): Permission-scoped Server-Sent Events backed by Redis Pub/Sub with in-memory fallback and 15-second client polling.
 
+## 6. Prompt 7 Operational Modules (Implemented)
+
+- **Enterprise Ticket Engine** (`apps/api/app/services/ticket_service.py`, `apps/web/src/app/app/tickets`): Dedicated ticket lifecycle (`new`, `open`, `pending`, `on_hold`, `resolved`, `closed`) with atomic `TKT-000001` counters, idempotency, optimistic concurrency, internal note privacy, honest outbound delivery status (`unavailable_no_channel` when no operational channel is attached), multi-conversation linking without duplicating customers, and formula-safe CSV export.
+- **Timezone-Aware SLA & Escalation Engine** (`apps/api/app/services/sla_engine.py`, `sla_service.py`, `escalation_service.py`, `apps/web/src/app/app/settings/sla*`): IANA business calendars with holidays and DST support, pause/resume & reopen cycle history preservation, live deadline simulator, bounded idempotent escalation worker (`sla.evaluate_tickets_and_escalations` on Celery Beat every 60s), and truthful worker/provider health reporting.
+
+

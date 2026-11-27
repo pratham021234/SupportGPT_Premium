@@ -69,3 +69,16 @@ Adds multi-tenant CRM and Support Inbox persistence on top of `0005_dashboard_ev
 - `conversation_assignment_history`, `conversation_tags`, `conversation_tag_links`, `customer_activity_events`
 - Additive RBAC permission seeding (`conversations.create/reassign/resolve/reopen/manage_tags`, `customers.read_all/update`) via `INSERT ... ON CONFLICT DO NOTHING`.
 
+## Prompt 7 Additive Schema (`0007_tickets_sla_escalations`)
+
+Adds enterprise ticket management, timezone business calendars, SLA execution ledgers, and escalation automation on top of `0006_inbox_crm_tables`:
+
+- `business_hours_calendars` & `calendar_holidays` (IANA timezone weekly schedules + closure/override holidays)
+- `sla_policies` (versioned specificity matching, FRT/resolution targets, pause & reopen configuration)
+- `ticket_sequences` & `tickets` (atomic `TKT-000001` sequences, partial idempotency unique index `uq_tickets_org_idempotency`, lifecycle/resolution/reopen timestamps)
+- `ticket_conversation_links`, `ticket_comments`, `ticket_assignment_history`, `ticket_events`
+- `sla_execution_records` (unique `(ticket_id, clock_type, cycle_number)` immutable cycle clock tracking)
+- `escalation_rules` & `escalation_executions` (unique `uq_escalation_exec_org_rule_sla` preventing concurrent duplicates and tracking bounded retry schedules)
+- Additive RBAC permission seeding (`tickets.read_all/read_assigned/reply/internal_note/resolve/close/reopen/export`, `sla.read/manage`, `escalations.read/manage`).
+
+

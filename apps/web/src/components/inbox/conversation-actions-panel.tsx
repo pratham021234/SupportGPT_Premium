@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
@@ -11,10 +11,16 @@ import {
   Plus,
   RotateCcw,
   Tag,
+  Ticket as TicketIcon,
   UserCheck,
   X,
 } from "lucide-react";
 import { ActionButton as Button } from "@/components/ui/button";
+import { CreateTicketDialog } from "@/components/tickets/create-ticket-dialog";
+import { SlaStateBadge, TicketStatusBadge } from "@/components/tickets/ticket-badges";
+import { apiClient } from "@/lib/api-client";
+import { hasAnyOrgPermission, hasOrgPermission } from "@/lib/rbac";
+import { useAuth } from "@/providers/auth-provider";
 import type {
   ConversationAssignmentHistoryItem,
   ConversationDetailPermissions,
@@ -23,6 +29,7 @@ import type {
   ConversationSummary,
   ResolutionType,
 } from "@/types/inbox";
+import type { LinkedTicketBrief } from "@/types/tickets";
 
 interface ConversationActionsPanelProps {
   conversation: ConversationSummary;
@@ -62,6 +69,14 @@ export function ConversationActionsPanel({
   onRemoveTag,
   onCreateTag,
 }: ConversationActionsPanelProps) {
+  const { user } = useAuth();
+  const canReadTickets = hasAnyOrgPermission(user, [
+    "tickets.read",
+    "tickets.read_all",
+    "tickets.read_assigned",
+  ]);
+  const canCreateTicket = hasOrgPermission(user, "tickets.create");
+
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [selectedAgentId, setSelectedAgentId] = useState(conversation.assigned_user?.id ?? "");
@@ -71,6 +86,20 @@ export function ConversationActionsPanel({
   const [newTagName, setNewTagName] = useState("");
   const [newTagColor, setNewTagColor] = useState("#2563eb");
   const [tagToAdd, setTagToAdd] = useState("");
+  const [linkedTickets, setLinkedTickets] = useState<LinkedTicketBrief[]>([]);
+  const [ticketDialogOpen, setTicketDialogOpen] = useState(false);
+
+  useEffect(() => {
+    if (!canReadTickets) return;
+    const ctrl = new AbortController();
+    apiClient
+      .fetchConversationLinkedTickets(conversation.id, ctrl.signal)
+      .then((res) => setLinkedTickets(res))
+      .catch(() => {
+        setLinkedTickets([]);
+      });
+    return () => ctrl.abort();
+  }, [canReadTickets, conversation.id]);
 
   const runAction = async (fn: () => Promise<void>) => {
     setBusy(true);
@@ -410,6 +439,84 @@ export function ConversationActionsPanel({
           </div>
         )}
       </div>
+
+      {/* Linked Support Tickets */}
+      {(canReadTickets || canCreateTicket) && (
+        <div className="rounded-xl border border-line bg-canvas p-3.5 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+              <TicketIcon className="h-3.5 w-3.5" />
+              Linked Tickets ({linkedTickets.length})
+            </span>
+            {canCreateTicket && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setTicketDialogOpen(true)}
+                className="h-7 px-2 text-[11px] gap-1"
+              >
+                <Plus className="h-3 w-3" />
+                <span>Create Ticket</span>
+              </Button>
+            )}
+          </div>
+
+          {linkedTickets.length === 0 ? (
+            <p className="text-[11px] text-ink-muted">No support tickets linked to this thread yet.</p>
+          ) : (
+            <ul className="space-y-1.5">
+              {linkedTickets.map((t) => (
+                <li
+                  key={t.id}
+                  className="rounded-lg border border-line bg-surface p-2 text-xs space-y-1"
+                >
+                  <Link
+                    href={`/app/tickets/${t.id}`}
+                    className="flex items-center justify-between gap-2 font-semibold text-ink hover:text-accent"
+                  >
+                    <span className="font-mono text-[11px] text-accent">{t.reference_code}</span>
+                    <TicketStatusBadge status={t.status} />
+                  </Link>
+                  <p className="truncate text-[11px] text-ink-secondary">{t.subject}</p>
+                  {t.sla_overall_state && <SlaStateBadge state={t.sla_overall_state} />}
+                </li>
+              ))}
+            </ul>
+          )}
+
+          <CreateTicketDialog
+            key={`${conversation.id}-${ticketDialogOpen ? "open" : "closed"}`}
+            open={ticketDialogOpen}
+            onClose={() => setTicketDialogOpen(false)}
+            conversationContext={{
+              conversationId: conversation.id,
+              referenceCode: conversation.reference_code,
+              defaultSubject: conversation.subject || `Issue from ${conversation.reference_code}`,
+              defaultDescription:
+                conversation.last_message_preview ||
+                `Created from conversation ${conversation.reference_code}.`,
+              customer: conversation.customer,
+            }}
+            assignableAgents={filtersMeta?.assignable_agents ?? []}
+            assignableRoles={filtersMeta?.assignable_roles ?? []}
+            onCreated={(detail) => {
+              setLinkedTickets((prev) => [
+                {
+                  id: detail.ticket.id,
+                  reference_code: detail.ticket.reference_code,
+                  subject: detail.ticket.subject,
+                  status: detail.ticket.status,
+                  priority: detail.ticket.priority,
+                  sla_overall_state: detail.ticket.sla_summary_state,
+                  created_at: detail.ticket.created_at,
+                },
+                ...prev.filter((x) => x.id !== detail.ticket.id),
+              ]);
+            }}
+          />
+        </div>
+      )}
 
       {/* Customer Summary Card */}
       <div className="rounded-xl border border-line bg-canvas p-3.5 space-y-2">

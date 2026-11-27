@@ -63,3 +63,9 @@ When business modules are added in subsequent phases:
 - **Channel Ingestion Boundary**: `/api/v1/channels/{channel}/inbound` accepts only genuinely operational channels (`workspace_inbox`, `api_inbound`); planned channels (`web_widget`, `email`, `whatsapp`, `slack`) reject cleanly with `400 invalid_channel`.
 - **CSV Export**: `GET /api/v1/customers/export` streams `text/csv` protected by `customers.export` and spreadsheet formula escaping.
 
+## 6. Prompt 7 Tickets, SLA Policies & Escalations Endpoints
+
+- **Tickets (`/api/v1/tickets*`)**: `GET/POST /tickets`, `GET /tickets/queues`, `GET /tickets/filters`, `GET /tickets/export`, `GET/PATCH /tickets/{id}`, `POST /tickets/{id}/assign`, `/transition`, `/resolve`, `/close`, `/reopen`, `GET/POST /tickets/{id}/comments`, `POST /tickets/{id}/notes`, `POST/DELETE /tickets/{id}/links/conversations*`, plus `GET/POST /conversations/{id}/tickets`.
+- **SLA & Escalations (`/api/v1/sla/*`, `/api/v1/escalations/*`)**: `GET/POST/PATCH /sla/calendars*`, `POST/DELETE /sla/calendars/{id}/holidays*`, `GET/POST/PATCH /sla/policies*`, `POST /sla/preview`, `GET /sla/executions`, `GET /sla/runtime-status`, `GET/POST/PATCH /escalations/rules*`, `GET /escalations/executions`, `POST /escalations/evaluate`.
+
+

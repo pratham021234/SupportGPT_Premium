@@ -137,16 +137,28 @@ export function DashboardKpiGrid({
                   </div>
 
                   <div className="mt-3 flex items-baseline gap-2">
-                    <span className="text-2xl font-bold tracking-tight text-slate-400 dark:text-slate-600">
+                    <span
+                      className={`text-2xl font-bold tracking-tight ${
+                        isUnavailable
+                          ? "text-slate-400 dark:text-slate-600"
+                          : "text-slate-900 dark:text-slate-50"
+                      }`}
+                    >
                       {kpi.formatted_value || "—"}
                     </span>
-                    <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400 capitalize">
+                    <span
+                      className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium capitalize ${
+                        isUnavailable
+                          ? "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400"
+                          : "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
+                      }`}
+                    >
                       {kpi.data_status}
                     </span>
                   </div>
 
-                  <p className="mt-2 text-[11px] text-slate-400 dark:text-slate-500 line-clamp-2">
-                    {kpi.availability_reason || "Scheduled for Inbox & Messaging module."}
+                  <p className="mt-2 text-[11px] text-slate-500 dark:text-slate-400 line-clamp-2">
+                    {kpi.availability_reason || (isUnavailable ? "No operational records yet." : kpi.data_source)}
                   </p>
                 </div>
 

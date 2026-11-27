@@ -25,6 +25,7 @@ import {
   ShieldCheck,
   Sparkles,
   Ticket,
+  Timer,
   Users,
   Webhook,
   Workflow,
@@ -107,10 +108,10 @@ export const APP_NAV_GROUPS: readonly AppNavGroup[] = [
       {
         key: "tickets",
         label: "Tickets",
+        href: "/app/tickets",
         icon: Ticket,
-        availability: "planned",
-        plannedPhaseNote: "Tickets & SLAs phase",
-        requiredAnyPermissions: ["tickets.read"],
+        availability: "live",
+        requiredAnyPermissions: ["tickets.read", "tickets.read_all", "tickets.read_assigned"],
       },
       {
         key: "customers",
@@ -359,6 +360,14 @@ export const APP_NAV_GROUPS: readonly AppNavGroup[] = [
         icon: KeyRound,
         availability: "live",
         requiredAnyPermissions: ["roles.read"],
+      },
+      {
+        key: "sla-escalations",
+        label: "SLA & Escalations",
+        href: "/app/settings/sla",
+        icon: Timer,
+        availability: "live",
+        requiredAnyPermissions: ["sla.read", "sla.manage", "escalations.read", "escalations.manage"],
       },
       {
         key: "audit-logs",

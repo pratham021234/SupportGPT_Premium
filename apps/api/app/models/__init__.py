@@ -38,6 +38,20 @@ from app.models.resource_access_policy import ResourceAccessPolicy
 from app.models.role import Role
 from app.models.role_permission import RolePermission
 from app.models.team_invitation import TeamInvitation
+from app.models.tickets import (
+    BusinessHoursCalendar,
+    CalendarHoliday,
+    EscalationExecution,
+    EscalationRule,
+    SlaExecutionRecord,
+    SlaPolicy,
+    Ticket,
+    TicketAssignmentHistory,
+    TicketComment,
+    TicketConversationLink,
+    TicketEvent,
+    TicketSequence,
+)
 from app.models.user import User
 from app.models.user_role_assignment import UserRoleAssignment
 from app.models.workspace import Workspace
@@ -48,6 +62,8 @@ __all__ = [
     "AuthenticationAuditEvent",
     "AuthSession",
     "Base",
+    "BusinessHoursCalendar",
+    "CalendarHoliday",
     "ContactMessage",
     "Conversation",
     "ConversationAssignmentHistory",
@@ -58,6 +74,8 @@ __all__ = [
     "Customer",
     "CustomerActivityEvent",
     "EmailVerificationToken",
+    "EscalationExecution",
+    "EscalationRule",
     "HumanSupportConfig",
     "KnowledgeDocument",
     "KnowledgeSource",
@@ -76,7 +94,15 @@ __all__ = [
     "ResourceAccessPolicy",
     "Role",
     "RolePermission",
+    "SlaExecutionRecord",
+    "SlaPolicy",
     "TeamInvitation",
+    "Ticket",
+    "TicketAssignmentHistory",
+    "TicketComment",
+    "TicketConversationLink",
+    "TicketEvent",
+    "TicketSequence",
     "User",
     "UserRoleAssignment",
     "WidgetConfig",
