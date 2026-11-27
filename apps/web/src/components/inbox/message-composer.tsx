@@ -1,10 +1,16 @@
 "use client";
 
-import React, { useRef, useState } from "react";
-import { Lock, Send } from "lucide-react";
+import React, { useImperativeHandle, useRef, useState } from "react";
+import { Lock, Send, Sparkles, X } from "lucide-react";
 import { ActionButton } from "@/components/ui/button";
 
+export interface MessageComposerHandle {
+  insertAiDraft: (text: string, draftId: string) => void;
+  resetComposer: () => void;
+}
+
 interface MessageComposerProps {
+  ref?: React.Ref<MessageComposerHandle>;
   canReply: boolean;
   canInternalNote: boolean;
   isResolved: boolean;
@@ -12,6 +18,7 @@ interface MessageComposerProps {
     mode: "reply" | "internal_note";
     body: string;
     idempotencyKey: string;
+    sourceAiDraftId?: string | null;
   }) => Promise<void>;
 }
 
@@ -23,6 +30,7 @@ function makeIdempotencyKey(): string {
 }
 
 export function MessageComposer({
+  ref,
   canReply,
   canInternalNote,
   isResolved,
@@ -30,9 +38,29 @@ export function MessageComposer({
 }: MessageComposerProps) {
   const [mode, setMode] = useState<"reply" | "internal_note">(canReply ? "reply" : "internal_note");
   const [body, setBody] = useState("");
+  const [attachedDraftId, setAttachedDraftId] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const idempotencyRef = useRef<string>(makeIdempotencyKey());
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      insertAiDraft: (text: string, draftId: string) => {
+        if (canReply) {
+          setMode("reply");
+        }
+        setBody(text);
+        setAttachedDraftId(draftId);
+      },
+      resetComposer: () => {
+        setMode(canReply ? "reply" : "internal_note");
+        setBody("");
+        setAttachedDraftId(null);
+      },
+    }),
+    [canReply],
+  );
 
   const activeAllowed =
     (mode === "reply" && canReply && !isResolved) || (mode === "internal_note" && canInternalNote);
@@ -49,8 +77,10 @@ export function MessageComposer({
         mode,
         body: trimmed,
         idempotencyKey: idempotencyRef.current,
+        sourceAiDraftId: mode === "reply" ? attachedDraftId ?? null : null,
       });
       setBody("");
+      setAttachedDraftId(null);
       idempotencyRef.current = makeIdempotencyKey();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to submit message.");
@@ -138,7 +168,7 @@ export function MessageComposer({
           mode === "internal_note"
             ? "Write a private internal note for teammates..."
             : isResolved
-              ? "Conversation is resolved. Reopen to reply publicly."
+              ? "Conversation is resolved or closed. Reopen to reply publicly."
               : "Write a clear, helpful reply to the customer... (Ctrl+Enter to send)"
         }
         className={`w-full rounded-xl border bg-canvas p-3 text-sm text-ink placeholder:text-ink-muted focus:outline-none disabled:opacity-60 ${
@@ -147,6 +177,21 @@ export function MessageComposer({
             : "border-line focus:border-accent"
         }`}
       />
+
+      {attachedDraftId && mode === "reply" && (
+        <div className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-accent/30 bg-accent-soft px-2.5 py-0.5 text-[11px] font-medium text-accent">
+          <Sparkles className="h-3 w-3" />
+          <span>Prepared from AI Reply Assistant · Review before sending</span>
+          <button
+            type="button"
+            onClick={() => setAttachedDraftId(null)}
+            aria-label="Detach AI draft link"
+            className="rounded-full p-0.5 hover:bg-surface"
+          >
+            <X className="h-3 w-3" />
+          </button>
+        </div>
+      )}
 
       {error && (
         <p className="mt-2 rounded-lg bg-danger-soft px-3 py-1.5 text-xs text-danger" role="alert">

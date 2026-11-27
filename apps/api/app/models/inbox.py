@@ -446,3 +446,113 @@ class CustomerActivityEvent(Base, TenantScopedMixin):
         server_default=func.now(),
         index=True,
     )
+
+
+class ConversationReadState(Base, TimestampMixin, TenantScopedMixin):
+    """Per-actor read-cursor tracking unread conversation message sequences."""
+
+    __tablename__ = "conversation_read_states"
+    __table_args__ = (
+        UniqueConstraint(
+            "conversation_id",
+            "user_id",
+            name="uq_conversation_read_states_conv_user",
+        ),
+        Index("ix_conv_read_states_org_user", "organization_id", "user_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    organization_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    conversation_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("conversations.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    user_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    last_read_sequence: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    last_read_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(UTC),
+        server_default=func.now(),
+    )
+
+
+class ConversationAIDraft(Base, TimestampMixin, TenantScopedMixin):
+    """Persisted RAG-grounded AI reply draft suggestion & agent feedback audit."""
+
+    __tablename__ = "conversation_ai_drafts"
+    __table_args__ = (
+        Index(
+            "ix_conv_ai_drafts_org_conv_created",
+            "organization_id",
+            "conversation_id",
+            "created_at",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    organization_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    conversation_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("conversations.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    source_customer_message_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("conversation_messages.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    requested_by_user_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    style: Mapped[str] = mapped_column(String(24), nullable=False, default="concise")
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="generated")
+    suggested_reply: Mapped[str | None] = mapped_column(Text, nullable=True)
+    edited_reply: Mapped[str | None] = mapped_column(Text, nullable=True)
+    provider: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    model_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    prompt_version: Mapped[str] = mapped_column(String(48), nullable=False, default="inbox_rag_v1")
+    retrieval_log_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    citations_json: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)
+    retrieved_chunk_ids: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    latency_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    error_message: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    feedback: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    feedback_note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    feedback_by_user_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    feedback_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    inserted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    sent_message_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("conversation_messages.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    edited_before_send: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    draft_metadata: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)

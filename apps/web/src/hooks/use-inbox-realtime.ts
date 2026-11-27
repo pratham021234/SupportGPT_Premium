@@ -26,6 +26,9 @@ const STREAM_EVENT_TYPES = [
   "conversation.priority_changed",
   "conversation.escalated",
   "conversation.tags_updated",
+  "conversation.read",
+  "conversation.ticket_linked",
+  "conversation.ticket_updated",
   "customer.updated",
 ] as const;
 

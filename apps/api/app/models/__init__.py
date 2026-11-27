@@ -12,8 +12,10 @@ from app.models.dashboard_events import AIExecutionEvent, OperationalEvent
 from app.models.email_verification_token import EmailVerificationToken
 from app.models.inbox import (
     Conversation,
+    ConversationAIDraft,
     ConversationAssignmentHistory,
     ConversationMessage,
+    ConversationReadState,
     ConversationSequence,
     ConversationTag,
     ConversationTagLink,
@@ -73,8 +75,10 @@ __all__ = [
     "CalendarHoliday",
     "ContactMessage",
     "Conversation",
+    "ConversationAIDraft",
     "ConversationAssignmentHistory",
     "ConversationMessage",
+    "ConversationReadState",
     "ConversationSequence",
     "ConversationTag",
     "ConversationTagLink",

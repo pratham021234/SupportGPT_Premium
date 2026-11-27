@@ -8,12 +8,14 @@ import {
   ChevronRight,
   ExternalLink,
   History,
+  Link2,
   Plus,
   RotateCcw,
   Tag,
   Ticket as TicketIcon,
   UserCheck,
   X,
+  XCircle,
 } from "lucide-react";
 import { ActionButton as Button } from "@/components/ui/button";
 import { CreateTicketDialog } from "@/components/tickets/create-ticket-dialog";
@@ -29,7 +31,7 @@ import type {
   ConversationSummary,
   ResolutionType,
 } from "@/types/inbox";
-import type { LinkedTicketBrief } from "@/types/tickets";
+import type { LinkedTicketBrief, TicketSummary } from "@/types/tickets";
 
 interface ConversationActionsPanelProps {
   conversation: ConversationSummary;
@@ -41,7 +43,9 @@ interface ConversationActionsPanelProps {
     priority?: ConversationPriority;
   }) => Promise<void>;
   onResolve: (resolutionType: ResolutionType, note?: string) => Promise<void>;
+  onCloseConversation?: (reason?: string) => Promise<void>;
   onReopen: (reason?: string) => Promise<void>;
+  onTicketLinked?: () => void;
   onAssign: (payload: {
     assigned_user_id?: string | null;
     assigned_role_id?: string | null;
@@ -61,7 +65,9 @@ export function ConversationActionsPanel({
   filtersMeta,
   onUpdateStatusOrPriority,
   onResolve,
+  onCloseConversation,
   onReopen,
+  onTicketLinked,
   onAssign,
   onUnassign,
   onEscalate,
@@ -88,6 +94,10 @@ export function ConversationActionsPanel({
   const [tagToAdd, setTagToAdd] = useState("");
   const [linkedTickets, setLinkedTickets] = useState<LinkedTicketBrief[]>([]);
   const [ticketDialogOpen, setTicketDialogOpen] = useState(false);
+  const [linkPickerOpen, setLinkPickerOpen] = useState(false);
+  const [linkCandidates, setLinkCandidates] = useState<TicketSummary[]>([]);
+  const [selectedExistingTicketId, setSelectedExistingTicketId] = useState("");
+  const [loadingCandidates, setLoadingCandidates] = useState(false);
 
   useEffect(() => {
     if (!canReadTickets) return;
@@ -99,7 +109,43 @@ export function ConversationActionsPanel({
         setLinkedTickets([]);
       });
     return () => ctrl.abort();
-  }, [canReadTickets, conversation.id]);
+  }, [canReadTickets, conversation.id, conversation.version]);
+
+  const handleOpenLinkPicker = async () => {
+    const nextOpen = !linkPickerOpen;
+    setLinkPickerOpen(nextOpen);
+    if (!nextOpen) return;
+    setLoadingCandidates(true);
+    setError(null);
+    try {
+      const res = await apiClient.fetchTickets({
+        customer_id: conversation.customer.id,
+        limit: 25,
+      });
+      setLinkCandidates(res.items);
+      const linkedSet = new Set(linkedTickets.map((t) => t.id));
+      const firstUnlinked = res.items.find((t) => !linkedSet.has(t.id));
+      setSelectedExistingTicketId(firstUnlinked?.id ?? "");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to load customer tickets.");
+    } finally {
+      setLoadingCandidates(false);
+    }
+  };
+
+  const handleLinkSelectedTicket = async () => {
+    if (!selectedExistingTicketId) return;
+    await runAction(async () => {
+      const updated = await apiClient.linkExistingTicketToConversation(conversation.id, {
+        ticket_id: selectedExistingTicketId,
+        link_type: "related",
+      });
+      setLinkedTickets(updated);
+      setLinkPickerOpen(false);
+      setSelectedExistingTicketId("");
+      onTicketLinked?.();
+    });
+  };
 
   const runAction = async (fn: () => Promise<void>) => {
     setBusy(true);
@@ -144,7 +190,7 @@ export function ConversationActionsPanel({
             <span className="text-ink-muted">Status</span>
             <select
               aria-label="Conversation status"
-              disabled={busy || conversation.status === "resolved"}
+              disabled={busy || conversation.status === "resolved" || conversation.status === "closed"}
               value={conversation.status}
               onChange={(e) => {
                 const val = e.target.value;
@@ -157,6 +203,7 @@ export function ConversationActionsPanel({
               <option value="open">Open</option>
               <option value="pending">Pending</option>
               {conversation.status === "resolved" && <option value="resolved">Resolved</option>}
+              {conversation.status === "closed" && <option value="closed">Closed</option>}
             </select>
           </label>
 
@@ -182,20 +229,35 @@ export function ConversationActionsPanel({
         </div>
 
         <div className="flex flex-wrap gap-2">
-          {conversation.status !== "resolved" ? (
-            permissions.can_resolve && (
+          {conversation.status !== "resolved" && conversation.status !== "closed" && permissions.can_resolve && (
+            <Button
+              type="button"
+              size="sm"
+              className="flex-1"
+              disabled={busy}
+              onClick={() => void runAction(() => onResolve("human_resolved"))}
+            >
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              <span>Resolve</span>
+            </Button>
+          )}
+
+          {conversation.status !== "closed" &&
+            onCloseConversation &&
+            (permissions.can_close ?? permissions.can_resolve) && (
               <Button
                 type="button"
+                variant="outline"
                 size="sm"
-                className="flex-1"
                 disabled={busy}
-                onClick={() => void runAction(() => onResolve("human_resolved"))}
+                onClick={() => void runAction(() => onCloseConversation())}
               >
-                <CheckCircle2 className="h-3.5 w-3.5" />
-                <span>Resolve</span>
+                <XCircle className="h-3.5 w-3.5" />
+                <span>Close</span>
               </Button>
-            )
-          ) : (
+            )}
+
+          {(conversation.status === "resolved" || conversation.status === "closed") &&
             permissions.can_reopen && (
               <Button
                 type="button"
@@ -208,8 +270,7 @@ export function ConversationActionsPanel({
                 <RotateCcw className="h-3.5 w-3.5" />
                 <span>Reopen</span>
               </Button>
-            )
-          )}
+            )}
 
           {!conversation.is_escalated && (
             <Button
@@ -448,19 +509,78 @@ export function ConversationActionsPanel({
               <TicketIcon className="h-3.5 w-3.5" />
               Linked Tickets ({linkedTickets.length})
             </span>
-            {canCreateTicket && (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => setTicketDialogOpen(true)}
-                className="h-7 px-2 text-[11px] gap-1"
-              >
-                <Plus className="h-3 w-3" />
-                <span>Create Ticket</span>
-              </Button>
-            )}
+            <div className="flex items-center gap-1">
+              {(permissions.can_link_ticket ?? (canCreateTicket && canReadTickets)) && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => void handleOpenLinkPicker()}
+                  className="h-7 px-2 text-[11px] gap-1"
+                >
+                  <Link2 className="h-3 w-3" />
+                  <span>Link Existing</span>
+                </Button>
+              )}
+              {canCreateTicket && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setTicketDialogOpen(true)}
+                  className="h-7 px-2 text-[11px] gap-1"
+                >
+                  <Plus className="h-3 w-3" />
+                  <span>Create Ticket</span>
+                </Button>
+              )}
+            </div>
           </div>
+
+          {linkPickerOpen && (
+            <div className="space-y-2 rounded-lg border border-line bg-surface p-2.5 text-xs">
+              {loadingCandidates ? (
+                <p className="text-[11px] text-ink-muted">Loading customer tickets...</p>
+              ) : (
+                <>
+                  <select
+                    aria-label="Select existing ticket to link"
+                    value={selectedExistingTicketId}
+                    onChange={(e) => setSelectedExistingTicketId(e.target.value)}
+                    disabled={busy}
+                    className="w-full rounded-md border border-line bg-canvas px-2 py-1.5 text-xs text-ink"
+                  >
+                    <option value="">Select a customer ticket...</option>
+                    {linkCandidates
+                      .filter((t) => !linkedTickets.some((lt) => lt.id === t.id))
+                      .map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.reference_code} — {t.subject} ({t.status})
+                        </option>
+                      ))}
+                  </select>
+                  <div className="flex justify-end gap-1.5">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setLinkPickerOpen(false)}
+                    >
+                      Cancel
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={busy || !selectedExistingTicketId}
+                      onClick={() => void handleLinkSelectedTicket()}
+                    >
+                      Link Ticket
+                    </Button>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
 
           {linkedTickets.length === 0 ? (
             <p className="text-[11px] text-ink-muted">No support tickets linked to this thread yet.</p>
@@ -513,6 +633,7 @@ export function ConversationActionsPanel({
                 },
                 ...prev.filter((x) => x.id !== detail.ticket.id),
               ]);
+              onTicketLinked?.();
             }}
           />
         </div>

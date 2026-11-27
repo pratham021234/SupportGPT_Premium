@@ -2,8 +2,8 @@
 
 **SupportGPT** is an enterprise-grade, multi-tenant AI customer support SaaS platform.
 
-> **Current Stage — Prompt 5 (Enterprise Application Shell, Workspace Navigation & Overview Dashboard)**
-> This repository contains the verified technical foundation, the public-facing SupportGPT website, the persisted `POST /api/v1/contact` enquiry flow, complete authentication/session security, multi-tenant Enterprise RBAC (`/app/settings/team`, `/app/settings/roles`), the resumable 12-step organization onboarding wizard (`/app/onboarding/*`, `/accept-invite`), and the responsive authenticated application shell with real persisted operational telemetry on the Overview Dashboard (`/app`, `/api/v1/dashboard/*`, and Alembic migration `0005_dashboard_events`). Ticketing, live customer inbox, full knowledge console, full AI agent console/evals/guardrails, advanced analytics, billing engine, and the public embeddable widget runtime will be built in subsequent phases.
+> **Current Stage — Prompt 9 (Enterprise Conversation Management & AI-Assisted Support Inbox)**
+> This repository contains the verified technical foundation, the public-facing SupportGPT website, authentication/session security, multi-tenant Enterprise RBAC (`/app/settings/team`, `/app/settings/roles`), resumable organization onboarding (`/app/onboarding/*`, `/accept-invite`), Overview Dashboard telemetry (`/app`), Customer CRM (`/app/customers/*`), Ticket & SLA/Escalation Engine (`/app/tickets/*`, `/app/settings/sla*`), Enterprise Knowledge & RAG Engine (`/app/knowledge/*`), and the AI-Assisted Enterprise Support Inbox (`/app/inbox` with per-actor unread tracking, explicit closure, date/assignee/priority filters, RAG-grounded Gemini AI reply drafts requiring human review, verified citations, and bidirectional ticket sync via Alembic migration `0009_conversation_ai_inbox`). Public embeddable widget runtime, advanced analytics, and billing automation remain planned for future phases.
 
 ---
 

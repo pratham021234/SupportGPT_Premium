@@ -92,4 +92,12 @@ Extends knowledge ingestion and adds vector/RAG governance tables on top of `000
 - `knowledge_retrieval_logs`: Retrieval playground and search gap audit logs (`query_text`, filters, `result_count`, `top_score`, `insufficient_evidence`).
 - Additive RBAC permissions (`knowledge.manage_sources`, `knowledge.upload`, `knowledge.reprocess`, `knowledge.manage_collections`, `knowledge.inspect_chunks`, `knowledge.search`, `knowledge.manage_index`).
 
+## Prompt 9 Additive Schema (`0009_conversation_ai_inbox`)
+
+Adds per-user unread cursor tracking, persisted AI reply drafts, and AI assistant permissions on top of `0008_enterprise_knowledge_rag`:
+
+- `conversation_read_states`: Unique `(conversation_id, user_id)` cursor tracking `last_read_sequence` and `last_read_at` for unread conversation badge counts.
+- `conversation_ai_drafts`: Persisted draft lifecycle (`style`, `status`, `suggested_reply`, `edited_reply`, `provider`, `model_name`, `retrieval_log_id`, verified `citations_json`, `retrieved_chunk_ids`, `latency_ms`, `feedback`, `feedback_note`, `inserted_at`, `sent_message_id`, `edited_before_send`) with FK links to conversations, messages, and users.
+- Additive RBAC permissions (`conversations.ai_suggest`, `conversations.ai_citations`) seeded via `INSERT ... ON CONFLICT DO NOTHING` alongside existing `conversations.close`.
+
 

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { AlertCircle, ArrowLeft, Inbox } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ActionButton as Button } from "@/components/ui/button";
@@ -19,11 +19,12 @@ import type {
   InboxRealtimeEventPayload,
   ResolutionType,
 } from "@/types/inbox";
+import { AiAssistantPanel } from "./ai-assistant-panel";
 import { ConversationActionsPanel } from "./conversation-actions-panel";
 import { CreateConversationDialog } from "./create-conversation-dialog";
 import { InboxConversationList } from "./inbox-conversation-list";
 import { InboxQueuesSidebar } from "./inbox-queues-sidebar";
-import { MessageComposer } from "./message-composer";
+import { MessageComposer, type MessageComposerHandle } from "./message-composer";
 import { MessageTimeline } from "./message-timeline";
 
 const VALID_QUEUES = new Set<InboxQueueKey>([
@@ -33,6 +34,8 @@ const VALID_QUEUES = new Set<InboxQueueKey>([
   "open",
   "pending",
   "resolved",
+  "closed",
+  "high_priority",
   "escalated",
   "ai_handled",
 ]);
@@ -62,8 +65,12 @@ export function InboxWorkspace() {
   const [priorityFilter, setPriorityFilter] = useState("");
   const [channelFilter, setChannelFilter] = useState("");
   const [tagFilter, setTagFilter] = useState("");
+  const [assigneeFilter, setAssigneeFilter] = useState("");
+  const [dateFromFilter, setDateFromFilter] = useState("");
+  const [dateToFilter, setDateToFilter] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
   const [sortBy, setSortBy] = useState("last_activity_desc");
+  const composerRef = useRef<MessageComposerHandle | null>(null);
 
   const [queues, setQueues] = useState<ConversationQueueCount[]>([]);
   const [filtersMeta, setFiltersMeta] = useState<ConversationFiltersMetadataResponse | null>(null);
@@ -109,6 +116,9 @@ export function InboxWorkspace() {
             priority: priorityFilter || undefined,
             channel: channelFilter || undefined,
             tag_id: tagFilter || undefined,
+            assigned_to: assigneeFilter || undefined,
+            date_from: dateFromFilter ? `${dateFromFilter}T00:00:00Z` : undefined,
+            date_to: dateToFilter ? `${dateToFilter}T23:59:59Z` : undefined,
             search: searchQuery.trim() || undefined,
             sort: sortBy,
             limit: 25,
@@ -126,7 +136,17 @@ export function InboxWorkspace() {
         setListLoading(false);
       }
     },
-    [queue, priorityFilter, channelFilter, tagFilter, searchQuery, sortBy],
+    [
+      queue,
+      priorityFilter,
+      channelFilter,
+      tagFilter,
+      assigneeFilter,
+      dateFromFilter,
+      dateToFilter,
+      searchQuery,
+      sortBy,
+    ],
   );
 
   const loadConversationDetail = useCallback(async (conversationId: string, signal?: AbortSignal) => {
@@ -135,6 +155,9 @@ export function InboxWorkspace() {
     try {
       const res = await apiClient.fetchConversationDetail(conversationId, signal);
       setDetail(res);
+      setConversations((prev) =>
+        prev.map((item) => (item.id === res.conversation.id ? res.conversation : item)),
+      );
     } catch (err) {
       if ((err as Error)?.name === "AbortError") return;
       if (err instanceof ApiClientError && err.status === 404) {
@@ -217,6 +240,7 @@ export function InboxWorkspace() {
   const handleSelectConversation = (conversationId: string) => {
     setSelectedId(conversationId);
     setMobileShowDetail(true);
+    composerRef.current?.resetComposer();
     const params = new URLSearchParams(searchParams.toString());
     params.set("conversationId", conversationId);
     params.set("queue", queue);
@@ -234,6 +258,7 @@ export function InboxWorkspace() {
     mode: "reply" | "internal_note";
     body: string;
     idempotencyKey: string;
+    sourceAiDraftId?: string | null;
   }) => {
     if (!selectedId) return;
     if (payload.mode === "internal_note") {
@@ -245,6 +270,7 @@ export function InboxWorkspace() {
       await apiClient.sendConversationReply(selectedId, {
         body: payload.body,
         idempotency_key: payload.idempotencyKey,
+        source_ai_draft_id: payload.sourceAiDraftId ?? null,
       });
     }
     await loadConversationDetail(selectedId);
@@ -330,6 +356,20 @@ export function InboxWorkspace() {
             onSelectChannel={setChannelFilter}
             selectedTagId={tagFilter}
             onSelectTagId={setTagFilter}
+            selectedAssignee={assigneeFilter}
+            onSelectAssignee={setAssigneeFilter}
+            selectedDateFrom={dateFromFilter}
+            onSelectDateFrom={setDateFromFilter}
+            selectedDateTo={dateToFilter}
+            onSelectDateTo={setDateToFilter}
+            onClearFilters={() => {
+              setPriorityFilter("");
+              setChannelFilter("");
+              setTagFilter("");
+              setAssigneeFilter("");
+              setDateFromFilter("");
+              setDateToFilter("");
+            }}
             realtimeMode={realtime.mode}
             realtimeDetail={realtime.statusDetail}
             onManualRefresh={refreshAll}
@@ -432,10 +472,29 @@ export function InboxWorkspace() {
                   loadingOlder={loadingOlderMessages}
                 />
 
+                <AiAssistantPanel
+                  conversationId={activeDetail.conversation.id}
+                  canSuggest={Boolean(activeDetail.permissions.can_ai_suggest)}
+                  canViewCitations={Boolean(activeDetail.permissions.can_view_ai_citations)}
+                  canReply={activeDetail.permissions.can_reply}
+                  isThreadClosedOrResolved={
+                    activeDetail.conversation.status === "resolved" ||
+                    activeDetail.conversation.status === "closed"
+                  }
+                  onInsertIntoComposer={(text, draftId) => {
+                    composerRef.current?.insertAiDraft(text, draftId);
+                  }}
+                />
+
                 <MessageComposer
+                  key={`${activeDetail.conversation.id}-${activeDetail.permissions.can_reply ? "r" : "ro"}`}
+                  ref={composerRef}
                   canReply={activeDetail.permissions.can_reply}
                   canInternalNote={activeDetail.permissions.can_internal_note}
-                  isResolved={activeDetail.conversation.status === "resolved"}
+                  isResolved={
+                    activeDetail.conversation.status === "resolved" ||
+                    activeDetail.conversation.status === "closed"
+                  }
                   onSendMessage={handleSendMessage}
                 />
               </div>
@@ -466,6 +525,14 @@ export function InboxWorkspace() {
                     }),
                   )
                 }
+                onCloseConversation={(reason?: string) =>
+                  applyDetailMutation(() =>
+                    apiClient.closeConversation(activeDetail.conversation.id, {
+                      reason: reason ?? null,
+                      expected_version: activeDetail.conversation.version,
+                    }),
+                  )
+                }
                 onReopen={(reason?: string) =>
                   applyDetailMutation(() =>
                     apiClient.reopenConversation(activeDetail.conversation.id, {
@@ -474,6 +541,11 @@ export function InboxWorkspace() {
                     }),
                   )
                 }
+                onTicketLinked={() => {
+                  if (selectedId) {
+                    void loadConversationDetail(selectedId);
+                  }
+                }}
                 onAssign={(payload) =>
                   applyDetailMutation(() =>
                     apiClient.assignConversation(activeDetail.conversation.id, {

@@ -32,6 +32,7 @@ const STATUS_STYLE: Record<string, string> = {
   open: "bg-ok-soft text-ok",
   pending: "bg-warn-soft text-warn",
   resolved: "bg-elevated text-ink-muted",
+  closed: "bg-elevated text-ink-secondary border border-line",
 };
 
 function formatShortTime(iso: string | null): string {
@@ -124,6 +125,7 @@ export function InboxConversationList({
         ) : (
           conversations.map((conv) => {
             const isSelected = conv.id === selectedId;
+            const unreadCount = conv.unread_count ?? 0;
             return (
               <button
                 key={conv.id}
@@ -154,6 +156,14 @@ export function InboxConversationList({
                       >
                         <AlertTriangle className="h-2.5 w-2.5" />
                         Esc
+                      </span>
+                    )}
+                    {unreadCount > 0 && (
+                      <span
+                        aria-label={`${unreadCount} unread`}
+                        className="inline-flex items-center justify-center rounded-full bg-accent px-1.5 py-0.5 font-mono text-[10px] font-semibold text-white"
+                      >
+                        {unreadCount} unread
                       </span>
                     )}
                   </div>

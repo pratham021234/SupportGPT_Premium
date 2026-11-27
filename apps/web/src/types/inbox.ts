@@ -1,4 +1,4 @@
-export type ConversationStatus = "open" | "pending" | "resolved";
+export type ConversationStatus = "open" | "pending" | "resolved" | "closed";
 export type ConversationPriority = "low" | "medium" | "high" | "urgent";
 export type ResolutionType = "human_resolved" | "ai_verified" | "customer_closed";
 export type MessageSenderType = "customer" | "agent" | "ai" | "system";
@@ -12,6 +12,8 @@ export type InboxQueueKey =
   | "open"
   | "pending"
   | "resolved"
+  | "closed"
+  | "high_priority"
   | "escalated"
   | "ai_handled";
 
@@ -145,12 +147,16 @@ export interface ConversationSummary {
   first_customer_message_at: string | null;
   first_human_response_at: string | null;
   resolved_at: string | null;
+  closed_at?: string | null;
   reopened_at: string | null;
   resolution_type: ResolutionType | null;
   is_escalated: boolean;
   escalation_reason: string | null;
   ai_participated: boolean;
   human_participated: boolean;
+  unread_count?: number;
+  last_read_sequence?: number | null;
+  latest_message_sequence?: number;
   version: number;
   created_at: string;
   updated_at: string;
@@ -214,10 +220,14 @@ export interface ConversationDetailPermissions {
   can_assign: boolean;
   can_reassign: boolean;
   can_resolve: boolean;
+  can_close?: boolean;
   can_reopen: boolean;
   can_manage_tags: boolean;
   can_update_customer: boolean;
-  [key: string]: boolean;
+  can_ai_suggest?: boolean;
+  can_view_ai_citations?: boolean;
+  can_link_ticket?: boolean;
+  [key: string]: boolean | undefined;
 }
 
 export interface ConversationDetailResponse {
@@ -289,4 +299,61 @@ export interface InboxRealtimeEventPayload {
   previous_assigned_user_id: string | null;
   payload: Record<string, unknown>;
   created_at: string;
+}
+
+export type ConversationAIStyle = "concise" | "detailed";
+export type ConversationAIDraftStatus =
+  | "generated"
+  | "insufficient_evidence"
+  | "provider_unavailable"
+  | "failed";
+export type ConversationAIFeedbackValue = "helpful" | "not_helpful";
+
+export interface ConversationAICitationItem {
+  rank: number;
+  chunk_id: string;
+  document_id: string;
+  document_title: string;
+  source_name: string | null;
+  collection_id: string | null;
+  section_heading: string | null;
+  page_number: number | null;
+  similarity_score: number;
+  excerpt: string;
+  verification_status: string;
+}
+
+export interface ConversationAIDraftItem {
+  id: string;
+  organization_id: string;
+  conversation_id: string;
+  source_customer_message_id: string | null;
+  requested_by_user_id: string | null;
+  style: ConversationAIStyle;
+  status: ConversationAIDraftStatus;
+  suggested_reply: string | null;
+  edited_reply: string | null;
+  provider: string | null;
+  model_name: string | null;
+  prompt_version: string;
+  retrieval_log_id: string | null;
+  citations: ConversationAICitationItem[];
+  citations_visible: boolean;
+  latency_ms: number | null;
+  error_code: string | null;
+  error_message: string | null;
+  feedback: ConversationAIFeedbackValue | null;
+  feedback_note: string | null;
+  feedback_at: string | null;
+  inserted_at: string | null;
+  sent_message_id: string | null;
+  sent_at: string | null;
+  edited_before_send: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ConversationAIDraftsListResponse {
+  conversation_id: string;
+  items: ConversationAIDraftItem[];
 }

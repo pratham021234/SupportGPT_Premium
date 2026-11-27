@@ -75,4 +75,10 @@ When business modules are added in subsequent phases:
 - **Documents & Chunks (`/api/v1/knowledge/documents*`, `/chunks*`)**: `GET /documents`, `GET /documents/{id}`, `POST /documents/{id}/reprocess`, `DELETE /documents/{id}` (`knowledge.manage_index` + Qdrant vector removal), `GET /chunks`, `GET /chunks/{id}` (`knowledge.inspect_chunks`).
 - **Retrieval, Citations & Operations**: `POST /knowledge/search` (`knowledge.search`, returns `status = ok | no_evidence | unavailable` + `KnowledgeRetrievalLog`), `POST /knowledge/citations/verify`, `GET /knowledge/overview`, `GET /knowledge/readiness`, `GET /knowledge/jobs`, `GET /knowledge/gaps`.
 
+## 8. Prompt 9 Conversation Lifecycle, Unread, AI Suggestions & Ticket Sync Endpoints
+
+- **Inbox Filtering, Read State & Lifecycle (`/api/v1/conversations*`)**: `GET /conversations` adds `date_from`, `date_to`, `queue=high_priority|closed`, and per-actor `unread_count` hydration; `GET /conversations/{id}` accepts `?mark_read=true|false`; `POST /conversations/{id}/read` advances read cursor explicitly; `POST /conversations/{id}/close` closes threads cleanly with optimistic `expected_version`.
+- **AI Reply Assistant (`/api/v1/conversations/{id}/ai-suggestions*`)**: `GET /ai-suggestions` (`conversations.ai_citations`), rate-limited `POST /ai-suggestions` (`conversations.ai_suggest`), `PATCH /ai-suggestions/{draft_id}` (edit / mark inserted), `POST /ai-suggestions/{draft_id}/feedback` (`helpful` | `not_helpful`), and optional `source_ai_draft_id` attribution on `POST /conversations/{id}/messages`.
+- **Inbox Ticket Sync (`/api/v1/conversations/{id}/tickets*`)**: Adds `POST /conversations/{id}/tickets/link` alongside `GET/POST /tickets`, emitting conversation timeline events and `conversation.ticket_linked` / `conversation.ticket_updated` SSE broadcasts.
+
 

@@ -16,7 +16,7 @@ from app.core.config import Settings
 from app.core.exceptions import AppError, AuthorizationError, ConflictError, NotFoundError
 from app.core.security import TenantContext
 from app.integrations.channels import get_operational_adapter
-from app.models.inbox import Conversation, Customer
+from app.models.inbox import Conversation, ConversationMessage, Customer
 from app.models.tickets import (
     SlaExecutionRecord,
     Ticket,
@@ -57,7 +57,7 @@ from app.schemas.tickets import (
 )
 from app.services.authorization_service import AuthorizationService, ResourceContext
 from app.services.dashboard_cache import invalidate_org_dashboard_cache
-from app.services.realtime_broker import inbox_realtime_broker
+from app.services.realtime_broker import RealtimeEvent, inbox_realtime_broker
 from app.services.sla_engine import ensure_utc
 from app.services.sla_service import SlaService
 
@@ -402,12 +402,87 @@ class TicketService:
                 rec.state = "cancelled"
             rec.version += 1
 
+    async def _append_linked_conversation_updates(
+        self,
+        *,
+        organization_id: UUID,
+        ticket: Ticket,
+        actor_user_id: UUID | None,
+        conversation_ids: list[UUID],
+        body: str,
+        event_metadata: dict[str, Any],
+        realtime_event_type: str,
+        realtime_payload: dict[str, Any],
+    ) -> list[RealtimeEvent]:
+        """Record system timeline notices & prepare SSE events on linked conversations."""
+        unique_ids = list(dict.fromkeys(conversation_ids))
+        if not unique_ids:
+            return []
+        convs = list(
+            (
+                await self._session.scalars(
+                    select(Conversation).where(
+                        Conversation.organization_id == organization_id,
+                        Conversation.id.in_(unique_ids),
+                    )
+                )
+            ).all()
+        )
+        events: list[RealtimeEvent] = []
+        for conv in convs:
+            seq = await self._inbox_repo.next_message_sequence(conv.id)
+            self._session.add(
+                ConversationMessage(
+                    organization_id=organization_id,
+                    conversation_id=conv.id,
+                    message_sequence=seq,
+                    sender_type="system",
+                    sender_user_id=actor_user_id,
+                    body=body,
+                    content_format="system_event",
+                    visibility="public",
+                    delivery_status="delivered",
+                    message_metadata=dict(event_metadata),
+                )
+            )
+            conv.version += 1
+            events.append(
+                inbox_realtime_broker.build_event(
+                    event_type=realtime_event_type,
+                    organization_id=organization_id,
+                    conversation_id=conv.id,
+                    customer_id=conv.customer_id,
+                    assigned_user_id=conv.assigned_user_id,
+                    payload={
+                        "ticket_id": str(ticket.id),
+                        "reference_code": ticket.reference_code,
+                        "status": ticket.status,
+                        **realtime_payload,
+                    },
+                )
+            )
+        return events
+
+    async def _list_linked_conversation_ids(
+        self, *, organization_id: UUID, ticket_id: UUID
+    ) -> list[UUID]:
+        rows = (
+            await self._session.scalars(
+                select(TicketConversationLink.conversation_id).where(
+                    TicketConversationLink.organization_id == organization_id,
+                    TicketConversationLink.ticket_id == ticket_id,
+                )
+            )
+        ).all()
+        return list(rows)
+
     async def _publish_ticket_event(
         self,
         *,
         event_type: str,
         ticket: Ticket,
         payload: dict[str, Any],
+        extra_events: list[RealtimeEvent] | None = None,
     ) -> None:
         await invalidate_org_dashboard_cache(ticket.organization_id, self._settings)
         await inbox_realtime_broker.publish(
@@ -424,6 +499,8 @@ class TicketService:
             ),
             self._settings,
         )
+        for ev in extra_events or []:
+            await inbox_realtime_broker.publish(ev, self._settings)
 
     # ------------------------------------------------------------------
     # Queues, Listing & Filters
@@ -716,11 +793,28 @@ class TicketService:
                 "sla_clocks_initialized": len(clocks),
             },
         )
+        conv_events: list[RealtimeEvent] = []
+        if primary_conversation is not None:
+            conv_events = await self._append_linked_conversation_updates(
+                organization_id=tenant.organization_id,
+                ticket=ticket,
+                actor_user_id=tenant.actor_id,
+                conversation_ids=[primary_conversation.id],
+                body=f"Created linked ticket {ticket.reference_code}: {ticket.subject}.",
+                event_metadata={
+                    "ticket_id": str(ticket.id),
+                    "reference_code": ticket.reference_code,
+                    "action": "created",
+                },
+                realtime_event_type="conversation.ticket_linked",
+                realtime_payload={"action": "created"},
+            )
         await self._session.commit()
         await self._publish_ticket_event(
             event_type="ticket.created",
             ticket=ticket,
             payload={"status": ticket.status, "priority": ticket.priority},
+            extra_events=conv_events,
         )
         return await self.get_ticket_detail(tenant=tenant, ticket_id=ticket.id)
 
@@ -1372,9 +1466,32 @@ class TicketService:
                 event_metadata={"changed_fields": changed},
             )
 
+        conv_events: list[RealtimeEvent] = []
+        if "status" in changed:
+            linked_ids = await self._list_linked_conversation_ids(
+                organization_id=tenant.organization_id, ticket_id=ticket.id
+            )
+            conv_events = await self._append_linked_conversation_updates(
+                organization_id=tenant.organization_id,
+                ticket=ticket,
+                actor_user_id=tenant.actor_id,
+                conversation_ids=linked_ids,
+                body=f"Linked ticket {ticket.reference_code} status changed to {ticket.status}.",
+                event_metadata={
+                    "ticket_id": str(ticket.id),
+                    "reference_code": ticket.reference_code,
+                    "status": ticket.status,
+                },
+                realtime_event_type="conversation.ticket_updated",
+                realtime_payload={"action": "status_changed"},
+            )
+
         await self._session.commit()
         await self._publish_ticket_event(
-            event_type="ticket.updated", ticket=ticket, payload={"changed": changed}
+            event_type="ticket.updated",
+            ticket=ticket,
+            payload={"changed": changed},
+            extra_events=conv_events,
         )
         return (await self._hydrate_ticket_summaries([ticket]))[0]
 
@@ -1422,11 +1539,29 @@ class TicketService:
                 "reason": payload.reason,
             },
         )
+        linked_ids = await self._list_linked_conversation_ids(
+            organization_id=tenant.organization_id, ticket_id=ticket.id
+        )
+        conv_events = await self._append_linked_conversation_updates(
+            organization_id=tenant.organization_id,
+            ticket=ticket,
+            actor_user_id=tenant.actor_id,
+            conversation_ids=linked_ids,
+            body=f"Linked ticket {ticket.reference_code} transitioned to {payload.target_status}.",
+            event_metadata={
+                "ticket_id": str(ticket.id),
+                "reference_code": ticket.reference_code,
+                "status": payload.target_status,
+            },
+            realtime_event_type="conversation.ticket_updated",
+            realtime_payload={"action": "status_changed"},
+        )
         await self._session.commit()
         await self._publish_ticket_event(
             event_type="ticket.status_changed",
             ticket=ticket,
             payload={"status": ticket.status},
+            extra_events=conv_events,
         )
         return (await self._hydrate_ticket_summaries([ticket]))[0]
 
@@ -1568,9 +1703,29 @@ class TicketService:
             subject_id=ticket.id,
             summary=f"Resolved ticket {ticket.reference_code}.",
         )
+        linked_ids = await self._list_linked_conversation_ids(
+            organization_id=tenant.organization_id, ticket_id=ticket.id
+        )
+        conv_events = await self._append_linked_conversation_updates(
+            organization_id=tenant.organization_id,
+            ticket=ticket,
+            actor_user_id=tenant.actor_id,
+            conversation_ids=linked_ids,
+            body=f"Linked ticket {ticket.reference_code} was resolved.",
+            event_metadata={
+                "ticket_id": str(ticket.id),
+                "reference_code": ticket.reference_code,
+                "status": "resolved",
+            },
+            realtime_event_type="conversation.ticket_updated",
+            realtime_payload={"action": "resolved"},
+        )
         await self._session.commit()
         await self._publish_ticket_event(
-            event_type="ticket.resolved", ticket=ticket, payload={"status": "resolved"}
+            event_type="ticket.resolved",
+            ticket=ticket,
+            payload={"status": "resolved"},
+            extra_events=conv_events,
         )
         return (await self._hydrate_ticket_summaries([ticket]))[0]
 
@@ -1620,9 +1775,29 @@ class TicketService:
             subject_id=ticket.id,
             summary=f"Closed ticket {ticket.reference_code}.",
         )
+        linked_ids = await self._list_linked_conversation_ids(
+            organization_id=tenant.organization_id, ticket_id=ticket.id
+        )
+        conv_events = await self._append_linked_conversation_updates(
+            organization_id=tenant.organization_id,
+            ticket=ticket,
+            actor_user_id=tenant.actor_id,
+            conversation_ids=linked_ids,
+            body=f"Linked ticket {ticket.reference_code} was closed.",
+            event_metadata={
+                "ticket_id": str(ticket.id),
+                "reference_code": ticket.reference_code,
+                "status": "closed",
+            },
+            realtime_event_type="conversation.ticket_updated",
+            realtime_payload={"action": "closed"},
+        )
         await self._session.commit()
         await self._publish_ticket_event(
-            event_type="ticket.closed", ticket=ticket, payload={"status": "closed"}
+            event_type="ticket.closed",
+            ticket=ticket,
+            payload={"status": "closed"},
+            extra_events=conv_events,
         )
         return (await self._hydrate_ticket_summaries([ticket]))[0]
 
@@ -1682,9 +1857,29 @@ class TicketService:
             subject_id=ticket.id,
             summary=f"Reopened ticket {ticket.reference_code}.",
         )
+        linked_ids = await self._list_linked_conversation_ids(
+            organization_id=tenant.organization_id, ticket_id=ticket.id
+        )
+        conv_events = await self._append_linked_conversation_updates(
+            organization_id=tenant.organization_id,
+            ticket=ticket,
+            actor_user_id=tenant.actor_id,
+            conversation_ids=linked_ids,
+            body=f"Linked ticket {ticket.reference_code} was reopened.",
+            event_metadata={
+                "ticket_id": str(ticket.id),
+                "reference_code": ticket.reference_code,
+                "status": "open",
+            },
+            realtime_event_type="conversation.ticket_updated",
+            realtime_payload={"action": "reopened"},
+        )
         await self._session.commit()
         await self._publish_ticket_event(
-            event_type="ticket.reopened", ticket=ticket, payload={"status": "open"}
+            event_type="ticket.reopened",
+            ticket=ticket,
+            payload={"status": "open"},
+            extra_events=conv_events,
         )
         return (await self._hydrate_ticket_summaries([ticket]))[0]
 
@@ -1740,9 +1935,39 @@ class TicketService:
             summary=f"Linked conversation {conv.reference_code} ({payload.link_type}).",
             event_metadata={"conversation_id": str(conv.id), "link_type": payload.link_type},
         )
+        self._repo.add_customer_activity(
+            organization_id=tenant.organization_id,
+            customer_id=ticket.customer_id,
+            conversation_id=conv.id,
+            event_type="ticket.conversation_linked",
+            summary=(
+                f"Linked existing ticket {ticket.reference_code} "
+                f"to conversation {conv.reference_code}."
+            ),
+            actor_user_id=tenant.actor_id,
+            event_metadata={"ticket_id": str(ticket.id), "conversation_id": str(conv.id)},
+        )
+        conv_events = await self._append_linked_conversation_updates(
+            organization_id=tenant.organization_id,
+            ticket=ticket,
+            actor_user_id=tenant.actor_id,
+            conversation_ids=[conv.id],
+            body=f"Linked existing ticket {ticket.reference_code}: {ticket.subject}.",
+            event_metadata={
+                "ticket_id": str(ticket.id),
+                "reference_code": ticket.reference_code,
+                "link_type": payload.link_type,
+                "action": "linked",
+            },
+            realtime_event_type="conversation.ticket_linked",
+            realtime_payload={"action": "linked"},
+        )
         await self._session.commit()
         await self._publish_ticket_event(
-            event_type="ticket.updated", ticket=ticket, payload={"action": "conversation_linked"}
+            event_type="ticket.updated",
+            ticket=ticket,
+            payload={"action": "conversation_linked"},
+            extra_events=conv_events,
         )
         raw = await self._repo.list_linked_conversations(tenant.organization_id, ticket.id)
         return [
@@ -1790,7 +2015,24 @@ class TicketService:
             summary="Unlinked conversation from ticket.",
             event_metadata={"conversation_id": str(conversation_id)},
         )
+        conv_events = await self._append_linked_conversation_updates(
+            organization_id=tenant.organization_id,
+            ticket=ticket,
+            actor_user_id=tenant.actor_id,
+            conversation_ids=[conversation_id],
+            body=f"Unlinked ticket {ticket.reference_code}.",
+            event_metadata={
+                "ticket_id": str(ticket.id),
+                "reference_code": ticket.reference_code,
+                "action": "unlinked",
+            },
+            realtime_event_type="conversation.ticket_updated",
+            realtime_payload={"action": "unlinked"},
+        )
         await self._session.commit()
         await self._publish_ticket_event(
-            event_type="ticket.updated", ticket=ticket, payload={"action": "conversation_unlinked"}
+            event_type="ticket.updated",
+            ticket=ticket,
+            payload={"action": "conversation_unlinked"},
+            extra_events=conv_events,
         )

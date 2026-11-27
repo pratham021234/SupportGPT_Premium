@@ -13,6 +13,7 @@ from app.core.csrf import enforce_csrf_protection
 from app.core.exceptions import AuthorizationError
 from app.core.security import TenantContext
 from app.db.session import get_db
+from app.schemas.inbox import ConversationTicketLinkRequest
 from app.schemas.tickets import (
     LinkedConversationBrief,
     LinkedTicketBrief,
@@ -442,4 +443,33 @@ async def create_ticket_from_conversation(
         conversation_id=conversation_id,
         payload=payload,
         header_idempotency_key=idempotency_key,
+    )
+
+
+@router.post(
+    "/conversations/{conversation_id}/tickets/link",
+    response_model=list[LinkedTicketBrief],
+    dependencies=[Depends(enforce_csrf_protection)],
+    summary="Link an existing customer ticket directly to a conversation",
+)
+async def link_existing_ticket_to_conversation(
+    conversation_id: UUID,
+    payload: ConversationTicketLinkRequest,
+    auth_ctx: AuthenticatedContext = Depends(get_current_auth),
+    settings: Settings = Depends(get_settings),
+    db: AsyncSession = Depends(get_db),
+) -> list[LinkedTicketBrief]:
+    tenant = _require_tenant(auth_ctx)
+    service = TicketService(db, settings)
+    await service.link_conversation(
+        tenant=tenant,
+        ticket_id=payload.ticket_id,
+        payload=TicketLinkConversationRequest(
+            conversation_id=conversation_id,
+            link_type=payload.link_type,
+            expected_version=payload.expected_version,
+        ),
+    )
+    return await service.list_linked_tickets_for_conversation(
+        tenant=tenant, conversation_id=conversation_id
     )

@@ -13,8 +13,10 @@ from sqlalchemy.orm import selectinload
 from app.core.exceptions import ConflictError
 from app.models.inbox import (
     Conversation,
+    ConversationAIDraft,
     ConversationAssignmentHistory,
     ConversationMessage,
+    ConversationReadState,
     ConversationSequence,
     ConversationTag,
     ConversationTagLink,
@@ -499,6 +501,8 @@ class InboxRepository:
         sort_by: str,
         limit: int,
         offset: int,
+        date_from: datetime | None = None,
+        date_to: datetime | None = None,
     ) -> tuple[list[Conversation], int]:
         filters: list[Any] = [Conversation.organization_id == organization_id]
 
@@ -517,6 +521,10 @@ class InboxRepository:
             filters.append(Conversation.status == "pending")
         elif queue == "resolved":
             filters.append(Conversation.status == "resolved")
+        elif queue == "closed":
+            filters.append(Conversation.status == "closed")
+        elif queue == "high_priority":
+            filters.append(Conversation.priority.in_(("high", "urgent")))
         elif queue == "escalated":
             filters.append(Conversation.is_escalated.is_(True))
         elif queue == "ai_handled":
@@ -535,6 +543,26 @@ class InboxRepository:
             filters.append(Conversation.channel == channel_filter)
         if customer_id_filter:
             filters.append(Conversation.customer_id == customer_id_filter)
+        if date_from is not None:
+            filters.append(
+                or_(
+                    Conversation.last_message_at >= date_from,
+                    and_(
+                        Conversation.last_message_at.is_(None),
+                        Conversation.created_at >= date_from,
+                    ),
+                )
+            )
+        if date_to is not None:
+            filters.append(
+                or_(
+                    Conversation.last_message_at <= date_to,
+                    and_(
+                        Conversation.last_message_at.is_(None),
+                        Conversation.created_at <= date_to,
+                    ),
+                )
+            )
         if assigned_user_filter:
             if assigned_user_filter == "unassigned":
                 filters.append(Conversation.assigned_user_id.is_(None))
@@ -633,6 +661,10 @@ class InboxRepository:
             func.coalesce(func.sum(case((Conversation.status == "open", 1), else_=0)), 0),
             func.coalesce(func.sum(case((Conversation.status == "pending", 1), else_=0)), 0),
             func.coalesce(func.sum(case((Conversation.status == "resolved", 1), else_=0)), 0),
+            func.coalesce(func.sum(case((Conversation.status == "closed", 1), else_=0)), 0),
+            func.coalesce(
+                func.sum(case((Conversation.priority.in_(("high", "urgent")), 1), else_=0)), 0
+            ),
             func.coalesce(func.sum(case((Conversation.is_escalated.is_(True), 1), else_=0)), 0),
             func.coalesce(
                 func.sum(
@@ -658,8 +690,10 @@ class InboxRepository:
             "open": int(row[3] or 0),
             "pending": int(row[4] or 0),
             "resolved": int(row[5] or 0),
-            "escalated": int(row[6] or 0),
-            "ai_handled": int(row[7] or 0),
+            "closed": int(row[6] or 0),
+            "high_priority": int(row[7] or 0),
+            "escalated": int(row[8] or 0),
+            "ai_handled": int(row[9] or 0),
         }
 
     async def list_messages(
@@ -734,3 +768,197 @@ class InboxRepository:
                 )
             ).all()
         )
+
+    # ------------------------------------------------------------------
+    # Read Cursor & Unread Tracking (Batch-Loaded)
+    # ------------------------------------------------------------------
+
+    async def get_conversation_unread_map(
+        self,
+        *,
+        organization_id: UUID,
+        user_id: UUID,
+        conversation_ids: list[UUID],
+        include_internal: bool,
+    ) -> dict[UUID, tuple[int, int, int | None]]:
+        """Return {conversation_id: (unread_count, latest_visible_sequence, last_read_sequence)}."""
+        if not conversation_ids:
+            return {}
+
+        read_rows = (
+            await self.session.execute(
+                select(
+                    ConversationReadState.conversation_id,
+                    ConversationReadState.last_read_sequence,
+                ).where(
+                    ConversationReadState.organization_id == organization_id,
+                    ConversationReadState.user_id == user_id,
+                    ConversationReadState.conversation_id.in_(conversation_ids),
+                )
+            )
+        ).all()
+        read_seq_map: dict[UUID, int] = {row[0]: int(row[1]) for row in read_rows}
+
+        msg_filters: list[Any] = [
+            ConversationMessage.organization_id == organization_id,
+            ConversationMessage.conversation_id.in_(conversation_ids),
+            ConversationMessage.deleted_at.is_(None),
+        ]
+        if not include_internal:
+            msg_filters.append(ConversationMessage.visibility == "public")
+
+        unread_expr = case(
+            (
+                and_(
+                    ConversationMessage.message_sequence
+                    > func.coalesce(ConversationReadState.last_read_sequence, 0),
+                    ConversationMessage.sender_type != "system",
+                    or_(
+                        ConversationMessage.sender_user_id.is_(None),
+                        ConversationMessage.sender_user_id != user_id,
+                    ),
+                ),
+                1,
+            ),
+            else_=0,
+        )
+        agg_stmt = (
+            select(
+                ConversationMessage.conversation_id,
+                func.coalesce(func.max(ConversationMessage.message_sequence), 0),
+                func.coalesce(func.sum(unread_expr), 0),
+            )
+            .select_from(ConversationMessage)
+            .outerjoin(
+                ConversationReadState,
+                and_(
+                    ConversationReadState.conversation_id == ConversationMessage.conversation_id,
+                    ConversationReadState.user_id == user_id,
+                    ConversationReadState.organization_id == organization_id,
+                ),
+            )
+            .where(*msg_filters)
+            .group_by(ConversationMessage.conversation_id)
+        )
+        agg_rows = (await self.session.execute(agg_stmt)).all()
+        out: dict[UUID, tuple[int, int, int | None]] = {}
+        for conv_id, max_seq, unread_cnt in agg_rows:
+            out[conv_id] = (int(unread_cnt or 0), int(max_seq or 0), read_seq_map.get(conv_id))
+        for cid in conversation_ids:
+            if cid not in out:
+                out[cid] = (0, 0, read_seq_map.get(cid))
+        return out
+
+    async def get_latest_visible_sequence(
+        self,
+        *,
+        organization_id: UUID,
+        conversation_id: UUID,
+        include_internal: bool,
+    ) -> int:
+        filters: list[Any] = [
+            ConversationMessage.organization_id == organization_id,
+            ConversationMessage.conversation_id == conversation_id,
+            ConversationMessage.deleted_at.is_(None),
+        ]
+        if not include_internal:
+            filters.append(ConversationMessage.visibility == "public")
+        val = await self.session.scalar(
+            select(func.coalesce(func.max(ConversationMessage.message_sequence), 0)).where(*filters)
+        )
+        return int(val or 0)
+
+    async def upsert_read_state(
+        self,
+        *,
+        organization_id: UUID,
+        conversation_id: UUID,
+        user_id: UUID,
+        last_read_sequence: int,
+        now: datetime,
+    ) -> bool:
+        """Advance actor's read cursor monotonically; return True if DB state changed."""
+        existing = await self.session.scalar(
+            select(ConversationReadState).where(
+                ConversationReadState.organization_id == organization_id,
+                ConversationReadState.conversation_id == conversation_id,
+                ConversationReadState.user_id == user_id,
+            )
+        )
+        if existing is not None:
+            if last_read_sequence <= existing.last_read_sequence:
+                return False
+            existing.last_read_sequence = last_read_sequence
+            existing.last_read_at = now
+            return True
+
+        self.session.add(
+            ConversationReadState(
+                organization_id=organization_id,
+                conversation_id=conversation_id,
+                user_id=user_id,
+                last_read_sequence=last_read_sequence,
+                last_read_at=now,
+            )
+        )
+        return True
+
+    # ------------------------------------------------------------------
+    # AI Reply Draft Persistence
+    # ------------------------------------------------------------------
+
+    async def get_ai_draft_for_org(
+        self,
+        organization_id: UUID,
+        conversation_id: UUID,
+        draft_id: UUID,
+    ) -> ConversationAIDraft | None:
+        return await self.session.scalar(
+            select(ConversationAIDraft).where(
+                ConversationAIDraft.organization_id == organization_id,
+                ConversationAIDraft.conversation_id == conversation_id,
+                ConversationAIDraft.id == draft_id,
+            )
+        )
+
+    async def list_ai_drafts_for_conversation(
+        self,
+        organization_id: UUID,
+        conversation_id: UUID,
+        *,
+        limit: int = 20,
+    ) -> list[ConversationAIDraft]:
+        stmt = (
+            select(ConversationAIDraft)
+            .where(
+                ConversationAIDraft.organization_id == organization_id,
+                ConversationAIDraft.conversation_id == conversation_id,
+            )
+            .order_by(ConversationAIDraft.created_at.desc())
+            .limit(limit)
+        )
+        return list((await self.session.scalars(stmt)).all())
+
+    async def list_public_messages_for_ai(
+        self,
+        organization_id: UUID,
+        conversation_id: UUID,
+        *,
+        limit: int = 12,
+    ) -> list[ConversationMessage]:
+        """Load recent public conversation turns strictly excluding internal agent notes."""
+        stmt = (
+            select(ConversationMessage)
+            .where(
+                ConversationMessage.organization_id == organization_id,
+                ConversationMessage.conversation_id == conversation_id,
+                ConversationMessage.visibility == "public",
+                ConversationMessage.sender_type != "system",
+                ConversationMessage.deleted_at.is_(None),
+            )
+            .order_by(ConversationMessage.message_sequence.desc())
+            .limit(limit)
+        )
+        rows = list((await self.session.scalars(stmt)).all())
+        rows.reverse()
+        return rows

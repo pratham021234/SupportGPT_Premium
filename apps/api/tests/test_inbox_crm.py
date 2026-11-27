@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import AsyncIterator
 from typing import Any
 from urllib.parse import parse_qs, urlparse
@@ -1056,12 +1055,8 @@ async def test_realtime_status_rbac_event_authorization_and_sse_stream(
         )
 
     # 3. Live SSE HTTP stream receives connected frame + authorized published event
-    async def _publish_soon() -> None:
-        await asyncio.sleep(0.05)
-        await inbox_realtime_broker.publish(event=public_event, settings=inbox_env["settings"])
-
-    pub_task = asyncio.create_task(_publish_soon())
     chunks: list[str] = []
+    published = False
     async with c_owner.stream(
         "GET",
         f"/api/v1/realtime/inbox/events?organization_id={org_id}&max_events=1&heartbeat_seconds=2",
@@ -1069,7 +1064,11 @@ async def test_realtime_status_rbac_event_authorization_and_sse_stream(
         assert stream_resp.status_code == 200
         async for chunk in stream_resp.aiter_text():
             chunks.append(chunk)
-    await pub_task
+            if not published and "event: connected" in chunk:
+                published = True
+                await inbox_realtime_broker.publish(
+                    event=public_event, settings=inbox_env["settings"]
+                )
     joined = "".join(chunks)
     assert "event: connected" in joined
     assert "event: message.created" in joined

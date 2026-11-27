@@ -19,6 +19,7 @@ from app.integrations.channels import (
 )
 from app.models.inbox import (
     Conversation,
+    ConversationAIDraft,
     ConversationAssignmentHistory,
     ConversationMessage,
     ConversationTag,
@@ -36,12 +37,14 @@ from app.schemas.inbox import (
     ConversationAssignmentHistoryItem,
     ConversationAssignmentHistoryResponse,
     ConversationAssignRequest,
+    ConversationCloseRequest,
     ConversationCreateRequest,
     ConversationCustomerBrief,
     ConversationDetailResponse,
     ConversationEscalateRequest,
     ConversationFiltersMetadataResponse,
     ConversationListResponse,
+    ConversationMarkReadRequest,
     ConversationMessageItem,
     ConversationMessagesListResponse,
     ConversationQueueCount,
@@ -170,7 +173,11 @@ class ConversationService:
     # ------------------------------------------------------------------
 
     async def _hydrate_conversation_summaries(
-        self, conversations: list[Conversation], *, include_internal_preview: bool
+        self,
+        conversations: list[Conversation],
+        *,
+        include_internal_preview: bool,
+        actor_user_id: UUID | None = None,
     ) -> list[ConversationSummary]:
         if not conversations:
             return []
@@ -183,6 +190,14 @@ class ConversationService:
                 role_ids.add(conv.assigned_role_id)
         users_map = await self._repo.resolve_users_map(user_ids)
         roles_map = await self._repo.resolve_roles_map(role_ids)
+        unread_map: dict[UUID, tuple[int, int, int | None]] = {}
+        if actor_user_id is not None:
+            unread_map = await self._repo.get_conversation_unread_map(
+                organization_id=conversations[0].organization_id,
+                user_id=actor_user_id,
+                conversation_ids=[c.id for c in conversations],
+                include_internal=include_internal_preview,
+            )
 
         results: list[ConversationSummary] = []
         for conv in conversations:
@@ -215,6 +230,7 @@ class ConversationService:
                 if include_internal_preview
                 else conv.last_public_message_preview
             )
+            unread_cnt, latest_seq, last_read_seq = unread_map.get(conv.id, (0, 0, None))
             results.append(
                 ConversationSummary(
                     id=conv.id,
@@ -242,12 +258,16 @@ class ConversationService:
                     first_customer_message_at=conv.first_customer_message_at,
                     first_human_response_at=conv.first_human_response_at,
                     resolved_at=conv.resolved_at,
+                    closed_at=conv.closed_at,
                     reopened_at=conv.reopened_at,
                     resolution_type=conv.resolution_type,  # type: ignore[arg-type]
                     is_escalated=conv.is_escalated,
                     escalation_reason=conv.escalation_reason,
                     ai_participated=conv.ai_participated,
                     human_participated=conv.human_participated,
+                    unread_count=unread_cnt,
+                    last_read_sequence=last_read_seq,
+                    latest_message_sequence=latest_seq,
                     version=conv.version,
                     created_at=conv.created_at,
                     updated_at=conv.updated_at,
@@ -382,6 +402,8 @@ class ConversationService:
         sort_by: str = "last_activity_desc",
         limit: int = 25,
         offset: int = 0,
+        date_from: datetime | None = None,
+        date_to: datetime | None = None,
     ) -> ConversationListResponse:
         if not self._can_read_inbox(tenant):
             raise AuthorizationError("Missing permission to access the organization inbox.")
@@ -411,9 +433,13 @@ class ConversationService:
             sort_by=safe_sort,
             limit=safe_limit,
             offset=safe_offset,
+            date_from=date_from,
+            date_to=date_to,
         )
         items = await self._hydrate_conversation_summaries(
-            rows, include_internal_preview=self._can_read_internal(tenant)
+            rows,
+            include_internal_preview=self._can_read_internal(tenant),
+            actor_user_id=tenant.actor_id,
         )
         return ConversationListResponse(
             items=items,
@@ -439,6 +465,8 @@ class ConversationService:
             ("open", "Open"),
             ("pending", "Pending"),
             ("resolved", "Resolved"),
+            ("closed", "Closed"),
+            ("high_priority", "High priority"),
             ("escalated", "Escalated"),
             ("ai_handled", "AI-handled"),
         ]
@@ -473,7 +501,7 @@ class ConversationService:
             else []
         )
         return ConversationFiltersMetadataResponse(
-            statuses=["open", "pending", "resolved"],
+            statuses=["open", "pending", "resolved", "closed"],
             priorities=["urgent", "high", "medium", "low"],
             channels=[
                 ChannelFilterOption(
@@ -492,12 +520,33 @@ class ConversationService:
         )
 
     async def get_conversation_detail(
-        self, *, tenant: TenantContext, conversation_id: UUID
+        self,
+        *,
+        tenant: TenantContext,
+        conversation_id: UUID,
+        mark_read: bool = True,
     ) -> ConversationDetailResponse:
         conv = await self._require_conversation_access(
             tenant=tenant, conversation_id=conversation_id, action="read"
         )
         include_internal = self._can_read_internal(tenant)
+        if mark_read:
+            latest_seq = await self._repo.get_latest_visible_sequence(
+                organization_id=tenant.organization_id,
+                conversation_id=conv.id,
+                include_internal=include_internal,
+            )
+            if latest_seq > 0:
+                changed = await self._repo.upsert_read_state(
+                    organization_id=tenant.organization_id,
+                    conversation_id=conv.id,
+                    user_id=tenant.actor_id,
+                    last_read_sequence=latest_seq,
+                    now=datetime.now(UTC),
+                )
+                if changed:
+                    await self._session.commit()
+
         messages, msg_total = await self._repo.list_messages(
             organization_id=tenant.organization_id,
             conversation_id=conv.id,
@@ -529,7 +578,9 @@ class ConversationService:
 
         summary = (
             await self._hydrate_conversation_summaries(
-                [conv], include_internal_preview=include_internal
+                [conv],
+                include_internal_preview=include_internal,
+                actor_user_id=tenant.actor_id,
             )
         )[0]
         perms = tenant.permissions
@@ -549,11 +600,70 @@ class ConversationService:
                 "can_assign": "conversations.assign" in perms,
                 "can_reassign": "conversations.reassign" in perms,
                 "can_resolve": "conversations.resolve" in perms or "conversations.close" in perms,
+                "can_close": "conversations.close" in perms,
                 "can_reopen": "conversations.reopen" in perms,
                 "can_manage_tags": "conversations.manage_tags" in perms,
                 "can_update_customer": "customers.update" in perms,
+                "can_ai_suggest": "conversations.ai_suggest" in perms,
+                "can_view_ai_citations": (
+                    "conversations.ai_citations" in perms or "conversations.ai_suggest" in perms
+                ),
+                "can_link_ticket": "tickets.update" in perms,
             },
         )
+
+    async def mark_conversation_read(
+        self,
+        *,
+        tenant: TenantContext,
+        conversation_id: UUID,
+        payload: ConversationMarkReadRequest | None = None,
+    ) -> ConversationSummary:
+        conv = await self._require_conversation_access(
+            tenant=tenant, conversation_id=conversation_id, action="read"
+        )
+        include_internal = self._can_read_internal(tenant)
+        latest_seq = await self._repo.get_latest_visible_sequence(
+            organization_id=tenant.organization_id,
+            conversation_id=conv.id,
+            include_internal=include_internal,
+        )
+        target_seq = (
+            min(payload.last_read_sequence, latest_seq)
+            if payload is not None and payload.last_read_sequence is not None
+            else latest_seq
+        )
+        changed = await self._repo.upsert_read_state(
+            organization_id=tenant.organization_id,
+            conversation_id=conv.id,
+            user_id=tenant.actor_id,
+            last_read_sequence=target_seq,
+            now=datetime.now(UTC),
+        )
+        if changed:
+            await self._session.commit()
+            await self._publish_after_commit(
+                [
+                    inbox_realtime_broker.build_event(
+                        event_type="conversation.read",
+                        organization_id=tenant.organization_id,
+                        conversation_id=conv.id,
+                        assigned_user_id=conv.assigned_user_id,
+                        payload={
+                            "actor_user_id": str(tenant.actor_id),
+                            "last_read_sequence": target_seq,
+                        },
+                    )
+                ],
+                tenant.organization_id,
+            )
+        return (
+            await self._hydrate_conversation_summaries(
+                [conv],
+                include_internal_preview=include_internal,
+                actor_user_id=tenant.actor_id,
+            )
+        )[0]
 
     async def list_messages(
         self,
@@ -913,7 +1023,7 @@ class ConversationService:
             target_conv.first_customer_message_at = now
         target_conv.customer.last_seen_at = now
 
-        if target_conv.status == "resolved":
+        if target_conv.status in {"resolved", "closed"}:
             target_conv.status = "open"
             target_conv.reopened_at = now
             target_conv.resolved_at = None
@@ -1049,6 +1159,45 @@ class ConversationService:
         if conv.first_customer_message_at is not None and conv.first_human_response_at is None:
             conv.first_human_response_at = now
         conv.version += 1
+
+        if payload.source_ai_draft_id is not None:
+            ai_draft: ConversationAIDraft | None = await self._repo.get_ai_draft_for_org(
+                tenant.organization_id, conv.id, payload.source_ai_draft_id
+            )
+            if ai_draft is not None and ai_draft.status == "generated":
+                draft_norm = " ".join((ai_draft.suggested_reply or "").split())
+                sent_norm = " ".join(payload.body.split())
+                ai_draft.sent_message_id = msg.id
+                ai_draft.sent_at = now
+                ai_draft.edited_before_send = draft_norm != sent_norm
+                msg.message_metadata = {
+                    **dict(msg.message_metadata or {}),
+                    "source_ai_draft_id": str(ai_draft.id),
+                    "edited_from_ai_draft": ai_draft.edited_before_send,
+                }
+                self._onb_repo.add_operational_event(
+                    organization_id=tenant.organization_id,
+                    event_type="conversation.ai_draft_sent",
+                    category="ai",
+                    outcome="success",
+                    actor_user_id=tenant.actor_id,
+                    subject_type="conversation",
+                    subject_id=conv.id,
+                    summary=f"Human agent sent AI-assisted reply on {conv.reference_code}.",
+                    event_metadata={
+                        "draft_id": str(ai_draft.id),
+                        "edited_before_send": ai_draft.edited_before_send,
+                    },
+                )
+
+        # Sending an outbound reply confirms the sending actor read through this message
+        await self._repo.upsert_read_state(
+            organization_id=tenant.organization_id,
+            conversation_id=conv.id,
+            user_id=tenant.actor_id,
+            last_read_sequence=seq,
+            now=now,
+        )
 
         self._repo.add_customer_activity(
             organization_id=tenant.organization_id,
@@ -1405,9 +1554,9 @@ class ConversationService:
             conv.subject = payload.subject.strip() or conv.subject
 
         if "status" in fields_set and payload.status is not None and payload.status != conv.status:
-            if conv.status == "resolved":
+            if conv.status in {"resolved", "closed"}:
                 raise ConflictError(
-                    "Resolved conversations must be explicitly reopened via /reopen.",
+                    "Resolved or closed conversations must be explicitly reopened via /reopen.",
                     code="invalid_status_transition",
                 )
             old_status = conv.status
@@ -1555,6 +1704,70 @@ class ConversationService:
         )
         return await self.get_conversation_detail(tenant=tenant, conversation_id=conv.id)
 
+    async def close_conversation(
+        self,
+        *,
+        tenant: TenantContext,
+        conversation_id: UUID,
+        payload: ConversationCloseRequest,
+    ) -> ConversationDetailResponse:
+        conv = await self._require_conversation_access(
+            tenant=tenant, conversation_id=conversation_id, action="close"
+        )
+        if conv.status == "closed":
+            raise ConflictError(
+                "Conversation is already closed.",
+                code="conversation_already_closed",
+            )
+
+        _bump_version(conv, payload.expected_version)
+        now = datetime.now(UTC)
+        conv.status = "closed"
+        conv.closed_at = now
+
+        reason_suffix = f" Reason: {payload.reason.strip()}" if payload.reason else ""
+        await self._add_system_message(
+            organization_id=tenant.organization_id,
+            conversation=conv,
+            body=f"Conversation closed.{reason_suffix}",
+            actor_user_id=tenant.actor_id,
+            metadata={"action": "close", "reason": payload.reason},
+        )
+        self._repo.add_customer_activity(
+            organization_id=tenant.organization_id,
+            customer_id=conv.customer_id,
+            conversation_id=conv.id,
+            event_type="conversation.closed",
+            summary=f"{conv.reference_code} marked closed.",
+            actor_user_id=tenant.actor_id,
+        )
+        self._onb_repo.add_operational_event(
+            organization_id=tenant.organization_id,
+            event_type="conversation.closed",
+            category="support",
+            outcome="success",
+            actor_user_id=tenant.actor_id,
+            subject_type="conversation",
+            subject_id=conv.id,
+            summary=f"Conversation {conv.reference_code} closed.",
+            event_metadata={"reason": payload.reason},
+        )
+        await self._session.commit()
+
+        await self._publish_after_commit(
+            [
+                inbox_realtime_broker.build_event(
+                    event_type="conversation.status_changed",
+                    organization_id=tenant.organization_id,
+                    conversation_id=conv.id,
+                    assigned_user_id=conv.assigned_user_id,
+                    payload={"status": "closed"},
+                )
+            ],
+            tenant.organization_id,
+        )
+        return await self.get_conversation_detail(tenant=tenant, conversation_id=conv.id)
+
     async def reopen_conversation(
         self,
         *,
@@ -1565,9 +1778,9 @@ class ConversationService:
         conv = await self._require_conversation_access(
             tenant=tenant, conversation_id=conversation_id, action="reopen"
         )
-        if conv.status != "resolved":
+        if conv.status not in {"resolved", "closed"}:
             raise ConflictError(
-                "Only resolved conversations can be reopened.",
+                "Only resolved or closed conversations can be reopened.",
                 code="invalid_status_transition",
             )
         _bump_version(conv, payload.expected_version)

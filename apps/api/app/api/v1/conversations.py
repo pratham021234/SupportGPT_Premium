@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, Query, status
@@ -16,18 +17,26 @@ from app.db.session import get_db
 from app.schemas.inbox import (
     ApplyConversationTagsRequest,
     ChannelInboundMessageRequest,
+    ConversationAIDraftFeedbackRequest,
+    ConversationAIDraftItem,
+    ConversationAIDraftsListResponse,
+    ConversationAIDraftUpdateRequest,
+    ConversationAISuggestRequest,
     ConversationAssignmentHistoryResponse,
     ConversationAssignRequest,
+    ConversationCloseRequest,
     ConversationCreateRequest,
     ConversationDetailResponse,
     ConversationEscalateRequest,
     ConversationFiltersMetadataResponse,
     ConversationListResponse,
+    ConversationMarkReadRequest,
     ConversationMessageItem,
     ConversationMessagesListResponse,
     ConversationQueuesResponse,
     ConversationReopenRequest,
     ConversationResolveRequest,
+    ConversationSummary,
     ConversationTagCreateRequest,
     ConversationTagItem,
     ConversationTagsListResponse,
@@ -35,6 +44,7 @@ from app.schemas.inbox import (
     ConversationUpdateRequest,
     MessageCreateRequest,
 )
+from app.services.conversation_ai_service import ConversationAIService
 from app.services.conversation_service import ConversationService
 
 router = APIRouter()
@@ -64,6 +74,8 @@ async def list_conversations(
     assigned_to: str | None = Query(default=None),
     tag_id: UUID | None = Query(default=None),
     customer_id: UUID | None = Query(default=None),
+    date_from: datetime | None = Query(default=None),
+    date_to: datetime | None = Query(default=None),
     search: str | None = Query(default=None, max_length=160),
     sort: str = Query(default="last_activity_desc"),
     limit: int = Query(default=25, ge=1, le=100),
@@ -86,6 +98,8 @@ async def list_conversations(
         sort_by=sort,
         limit=limit,
         offset=offset,
+        date_from=date_from,
+        date_to=date_to,
     )
 
 
@@ -143,13 +157,33 @@ async def create_conversation(
 )
 async def get_conversation_detail(
     conversation_id: UUID,
+    mark_read: bool = Query(default=True),
     auth_ctx: AuthenticatedContext = Depends(get_current_auth),
     settings: Settings = Depends(get_settings),
     db: AsyncSession = Depends(get_db),
 ) -> ConversationDetailResponse:
     tenant = _require_tenant(auth_ctx)
     return await ConversationService(db, settings).get_conversation_detail(
-        tenant=tenant, conversation_id=conversation_id
+        tenant=tenant, conversation_id=conversation_id, mark_read=mark_read
+    )
+
+
+@router.post(
+    "/conversations/{conversation_id}/read",
+    response_model=ConversationSummary,
+    dependencies=[Depends(enforce_csrf_protection)],
+    summary="Mark a conversation read for the current actor",
+)
+async def mark_conversation_read(
+    conversation_id: UUID,
+    payload: ConversationMarkReadRequest | None = None,
+    auth_ctx: AuthenticatedContext = Depends(get_current_auth),
+    settings: Settings = Depends(get_settings),
+    db: AsyncSession = Depends(get_db),
+) -> ConversationSummary:
+    tenant = _require_tenant(auth_ctx)
+    return await ConversationService(db, settings).mark_conversation_read(
+        tenant=tenant, conversation_id=conversation_id, payload=payload
     )
 
 
@@ -197,6 +231,27 @@ async def resolve_conversation(
 
 
 @router.post(
+    "/conversations/{conversation_id}/close",
+    response_model=ConversationDetailResponse,
+    dependencies=[Depends(enforce_csrf_protection)],
+    summary="Explicitly close a concluded conversation",
+)
+async def close_conversation(
+    conversation_id: UUID,
+    payload: ConversationCloseRequest | None = None,
+    auth_ctx: AuthenticatedContext = Depends(get_current_auth),
+    settings: Settings = Depends(get_settings),
+    db: AsyncSession = Depends(get_db),
+) -> ConversationDetailResponse:
+    tenant = _require_tenant(auth_ctx)
+    return await ConversationService(db, settings).close_conversation(
+        tenant=tenant,
+        conversation_id=conversation_id,
+        payload=payload or ConversationCloseRequest(),
+    )
+
+
+@router.post(
     "/conversations/{conversation_id}/reopen",
     response_model=ConversationDetailResponse,
     dependencies=[Depends(enforce_csrf_protection)],
@@ -231,6 +286,95 @@ async def escalate_conversation(
     tenant = _require_tenant(auth_ctx)
     return await ConversationService(db, settings).escalate_conversation(
         tenant=tenant, conversation_id=conversation_id, payload=payload
+    )
+
+
+# ---------------------------------------------------------------------------
+# AI-Assisted Reply Suggestions & Citations
+# ---------------------------------------------------------------------------
+
+
+@router.get(
+    "/conversations/{conversation_id}/ai-suggestions",
+    response_model=ConversationAIDraftsListResponse,
+    summary="List persisted RAG-grounded AI reply drafts and verified citations",
+)
+async def list_conversation_ai_suggestions(
+    conversation_id: UUID,
+    auth_ctx: AuthenticatedContext = Depends(get_current_auth),
+    settings: Settings = Depends(get_settings),
+    db: AsyncSession = Depends(get_db),
+) -> ConversationAIDraftsListResponse:
+    tenant = _require_tenant(auth_ctx)
+    return await ConversationAIService(db, settings).list_drafts(
+        tenant=tenant, conversation_id=conversation_id
+    )
+
+
+@router.post(
+    "/conversations/{conversation_id}/ai-suggestions",
+    response_model=ConversationAIDraftItem,
+    dependencies=[Depends(enforce_csrf_protection)],
+    summary="Generate an agent-reviewed RAG-grounded AI reply draft (never auto-sent)",
+)
+async def create_conversation_ai_suggestion(
+    conversation_id: UUID,
+    payload: ConversationAISuggestRequest | None = None,
+    auth_ctx: AuthenticatedContext = Depends(get_current_auth),
+    settings: Settings = Depends(get_settings),
+    db: AsyncSession = Depends(get_db),
+) -> ConversationAIDraftItem:
+    tenant = _require_tenant(auth_ctx)
+    return await ConversationAIService(db, settings).generate_suggestion(
+        tenant=tenant,
+        conversation_id=conversation_id,
+        payload=payload or ConversationAISuggestRequest(),
+    )
+
+
+@router.patch(
+    "/conversations/{conversation_id}/ai-suggestions/{draft_id}",
+    response_model=ConversationAIDraftItem,
+    dependencies=[Depends(enforce_csrf_protection)],
+    summary="Save edits or record insertion of an AI reply draft into the composer",
+)
+async def update_conversation_ai_suggestion(
+    conversation_id: UUID,
+    draft_id: UUID,
+    payload: ConversationAIDraftUpdateRequest,
+    auth_ctx: AuthenticatedContext = Depends(get_current_auth),
+    settings: Settings = Depends(get_settings),
+    db: AsyncSession = Depends(get_db),
+) -> ConversationAIDraftItem:
+    tenant = _require_tenant(auth_ctx)
+    return await ConversationAIService(db, settings).update_draft(
+        tenant=tenant,
+        conversation_id=conversation_id,
+        draft_id=draft_id,
+        payload=payload,
+    )
+
+
+@router.post(
+    "/conversations/{conversation_id}/ai-suggestions/{draft_id}/feedback",
+    response_model=ConversationAIDraftItem,
+    dependencies=[Depends(enforce_csrf_protection)],
+    summary="Record helpful or not_helpful agent feedback on an AI reply draft",
+)
+async def feedback_conversation_ai_suggestion(
+    conversation_id: UUID,
+    draft_id: UUID,
+    payload: ConversationAIDraftFeedbackRequest,
+    auth_ctx: AuthenticatedContext = Depends(get_current_auth),
+    settings: Settings = Depends(get_settings),
+    db: AsyncSession = Depends(get_db),
+) -> ConversationAIDraftItem:
+    tenant = _require_tenant(auth_ctx)
+    return await ConversationAIService(db, settings).submit_feedback(
+        tenant=tenant,
+        conversation_id=conversation_id,
+        draft_id=draft_id,
+        payload=payload,
     )
 
 

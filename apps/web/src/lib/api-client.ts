@@ -61,6 +61,10 @@ import type {
   UpdateCustomRolePayload,
 } from "@/types/rbac";
 import type {
+  ConversationAIDraftItem,
+  ConversationAIDraftsListResponse,
+  ConversationAIFeedbackValue,
+  ConversationAIStyle,
   ConversationCreatePayload,
   ConversationDetailResponse,
   ConversationFiltersMetadataResponse,
@@ -69,6 +73,7 @@ import type {
   ConversationMessagesListResponse,
   ConversationPriority,
   ConversationQueuesResponse,
+  ConversationSummary,
   ConversationTagItem,
   ConversationTagsListResponse,
   CustomerActivityListResponse,
@@ -922,6 +927,8 @@ export function fetchConversations(
     assigned_to?: string;
     tag_id?: string;
     customer_id?: string;
+    date_from?: string;
+    date_to?: string;
     search?: string;
     sort?: string;
     limit?: number;
@@ -937,6 +944,8 @@ export function fetchConversations(
   if (params.assigned_to) qs.set("assigned_to", params.assigned_to);
   if (params.tag_id) qs.set("tag_id", params.tag_id);
   if (params.customer_id) qs.set("customer_id", params.customer_id);
+  if (params.date_from) qs.set("date_from", params.date_from);
+  if (params.date_to) qs.set("date_to", params.date_to);
   if (params.search) qs.set("search", params.search);
   if (params.sort) qs.set("sort", params.sort);
   if (params.limit !== undefined) qs.set("limit", String(params.limit));
@@ -1008,7 +1017,12 @@ export async function createConversation(
 
 export async function sendConversationReply(
   conversationId: string,
-  payload: { body: string; content_format?: "plain_text" | "markdown"; idempotency_key?: string },
+  payload: {
+    body: string;
+    content_format?: "plain_text" | "markdown";
+    idempotency_key?: string;
+    source_ai_draft_id?: string | null;
+  },
 ): Promise<ConversationMessageItem> {
   await ensureCsrfToken();
   const headers: Record<string, string> = { "Content-Type": "application/json" };
@@ -1105,6 +1119,99 @@ export async function resolveConversation(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
+}
+
+export async function closeConversation(
+  conversationId: string,
+  payload: { reason?: string | null; expected_version?: number } = {},
+): Promise<ConversationDetailResponse> {
+  await ensureCsrfToken();
+  return apiFetch<ConversationDetailResponse>(`/api/v1/conversations/${conversationId}/close`, {
+    method: "POST",
+    includeCsrf: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function markConversationRead(
+  conversationId: string,
+  lastReadSequence?: number,
+): Promise<ConversationSummary> {
+  await ensureCsrfToken();
+  return apiFetch<ConversationSummary>(`/api/v1/conversations/${conversationId}/read`, {
+    method: "POST",
+    includeCsrf: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(
+      lastReadSequence !== undefined ? { last_read_sequence: lastReadSequence } : {},
+    ),
+  });
+}
+
+export function fetchConversationAiSuggestions(
+  conversationId: string,
+  signal?: AbortSignal,
+): Promise<ConversationAIDraftsListResponse> {
+  return apiFetch<ConversationAIDraftsListResponse>(
+    `/api/v1/conversations/${encodeURIComponent(conversationId)}/ai-suggestions`,
+    { method: "GET", signal },
+  );
+}
+
+export async function generateConversationAiSuggestion(
+  conversationId: string,
+  payload: {
+    style?: ConversationAIStyle;
+    guidance?: string | null;
+    regenerate_from_draft_id?: string | null;
+    include_citations?: boolean;
+  } = {},
+): Promise<ConversationAIDraftItem> {
+  await ensureCsrfToken();
+  return apiFetch<ConversationAIDraftItem>(
+    `/api/v1/conversations/${encodeURIComponent(conversationId)}/ai-suggestions`,
+    {
+      method: "POST",
+      includeCsrf: true,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export async function updateConversationAiDraft(
+  conversationId: string,
+  draftId: string,
+  payload: { edited_reply?: string | null; mark_inserted?: boolean },
+): Promise<ConversationAIDraftItem> {
+  await ensureCsrfToken();
+  return apiFetch<ConversationAIDraftItem>(
+    `/api/v1/conversations/${encodeURIComponent(conversationId)}/ai-suggestions/${encodeURIComponent(draftId)}`,
+    {
+      method: "PATCH",
+      includeCsrf: true,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export async function submitConversationAiFeedback(
+  conversationId: string,
+  draftId: string,
+  payload: { feedback: ConversationAIFeedbackValue; note?: string | null },
+): Promise<ConversationAIDraftItem> {
+  await ensureCsrfToken();
+  return apiFetch<ConversationAIDraftItem>(
+    `/api/v1/conversations/${encodeURIComponent(conversationId)}/ai-suggestions/${encodeURIComponent(draftId)}/feedback`,
+    {
+      method: "POST",
+      includeCsrf: true,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+  );
 }
 
 export async function reopenConversation(
@@ -1582,6 +1689,22 @@ export async function createTicketFromConversation(
         "Content-Type": "application/json",
         ...(payload.idempotency_key ? { "Idempotency-Key": payload.idempotency_key } : {}),
       },
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export async function linkExistingTicketToConversation(
+  conversationId: string,
+  payload: { ticket_id: string; link_type?: "primary" | "related"; expected_version?: number },
+): Promise<LinkedTicketBrief[]> {
+  await ensureCsrfToken();
+  return apiFetch<LinkedTicketBrief[]>(
+    `/api/v1/conversations/${encodeURIComponent(conversationId)}/tickets/link`,
+    {
+      method: "POST",
+      includeCsrf: true,
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     },
   );
@@ -2208,6 +2331,12 @@ export const apiClient = {
   unassignConversation,
   updateConversation,
   resolveConversation,
+  closeConversation,
+  markConversationRead,
+  fetchConversationAiSuggestions,
+  generateConversationAiSuggestion,
+  updateConversationAiDraft,
+  submitConversationAiFeedback,
   reopenConversation,
   escalateConversation,
   fetchConversationTags,
@@ -2241,6 +2370,7 @@ export const apiClient = {
   unlinkConversationFromTicket,
   fetchConversationLinkedTickets,
   createTicketFromConversation,
+  linkExistingTicketToConversation,
   fetchSlaCalendars,
   createSlaCalendar,
   updateSlaCalendar,

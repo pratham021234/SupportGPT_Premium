@@ -10,7 +10,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
-ConversationStatus = Literal["open", "pending", "resolved"]
+ConversationStatus = Literal["open", "pending", "resolved", "closed"]
 ConversationPriority = Literal["low", "medium", "high", "urgent"]
 ResolutionType = Literal["human_resolved", "ai_verified", "customer_closed"]
 MessageSenderType = Literal["customer", "agent", "ai", "system"]
@@ -24,6 +24,8 @@ InboxQueueKey = Literal[
     "open",
     "pending",
     "resolved",
+    "closed",
+    "high_priority",
     "escalated",
     "ai_handled",
 ]
@@ -317,6 +319,7 @@ class MessageCreateRequest(StrictSchema):
     body: str = Field(min_length=1, max_length=10000)
     content_format: Literal["plain_text", "markdown"] = "plain_text"
     idempotency_key: str | None = Field(default=None, max_length=128)
+    source_ai_draft_id: UUID | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
 
     @field_validator("body")
@@ -467,6 +470,21 @@ class ConversationReopenRequest(StrictSchema):
     expected_version: int | None = Field(default=None, ge=1)
 
 
+class ConversationCloseRequest(StrictSchema):
+    reason: str | None = Field(default=None, max_length=500)
+    expected_version: int | None = Field(default=None, ge=1)
+
+
+class ConversationMarkReadRequest(StrictSchema):
+    last_read_sequence: int | None = Field(default=None, ge=0)
+
+
+class ConversationTicketLinkRequest(StrictSchema):
+    ticket_id: UUID
+    link_type: Literal["primary", "related"] = "related"
+    expected_version: int | None = Field(default=None, ge=1)
+
+
 class ConversationEscalateRequest(StrictSchema):
     reason: str = Field(min_length=3, max_length=500)
     assigned_user_id: UUID | None = None
@@ -511,12 +529,16 @@ class ConversationSummary(BaseModel):
     first_customer_message_at: datetime | None
     first_human_response_at: datetime | None
     resolved_at: datetime | None
+    closed_at: datetime | None = None
     reopened_at: datetime | None
     resolution_type: ResolutionType | None
     is_escalated: bool
     escalation_reason: str | None
     ai_participated: bool
     human_participated: bool
+    unread_count: int = 0
+    last_read_sequence: int | None = None
+    latest_message_sequence: int = 0
     version: int
     created_at: datetime
     updated_at: datetime
@@ -563,3 +585,109 @@ class ConversationFiltersMetadataResponse(BaseModel):
     tags: list[ConversationTagItem]
     assignable_agents: list[ActorBrief]
     assignable_roles: list[RoleBrief]
+
+
+# ---------------------------------------------------------------------------
+# AI-Assisted Reply Drafts & Grounded Citations
+# ---------------------------------------------------------------------------
+
+ConversationAIStyle = Literal["concise", "detailed"]
+ConversationAIDraftStatus = Literal[
+    "generated",
+    "insufficient_evidence",
+    "provider_unavailable",
+    "failed",
+]
+ConversationAIFeedbackValue = Literal["helpful", "not_helpful"]
+
+
+class ConversationAICitationItem(BaseModel):
+    rank: int
+    chunk_id: UUID
+    document_id: UUID
+    document_title: str
+    source_name: str | None = None
+    collection_id: UUID | None = None
+    section_heading: str | None = None
+    page_number: int | None = None
+    similarity_score: float
+    excerpt: str
+    verification_status: str = "verified"
+
+
+class ConversationAISuggestRequest(StrictSchema):
+    style: ConversationAIStyle = "concise"
+    guidance: str | None = Field(default=None, max_length=500)
+    regenerate_from_draft_id: UUID | None = None
+    include_citations: bool = True
+
+    @field_validator("guidance")
+    @classmethod
+    def _clean_guidance(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        s = v.strip()
+        return s or None
+
+
+class ConversationAIDraftUpdateRequest(StrictSchema):
+    edited_reply: str | None = Field(default=None, max_length=10000)
+    mark_inserted: bool = False
+
+    @field_validator("edited_reply")
+    @classmethod
+    def _clean_edited_reply(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        s = v.strip()
+        if not s:
+            raise ValueError("Edited reply draft cannot be empty.")
+        return s
+
+
+class ConversationAIDraftFeedbackRequest(StrictSchema):
+    feedback: ConversationAIFeedbackValue
+    note: str | None = Field(default=None, max_length=500)
+
+    @field_validator("note")
+    @classmethod
+    def _clean_note(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        s = v.strip()
+        return s or None
+
+
+class ConversationAIDraftItem(BaseModel):
+    id: UUID
+    organization_id: UUID
+    conversation_id: UUID
+    source_customer_message_id: UUID | None = None
+    requested_by_user_id: UUID | None = None
+    style: ConversationAIStyle
+    status: ConversationAIDraftStatus
+    suggested_reply: str | None = None
+    edited_reply: str | None = None
+    provider: str | None = None
+    model_name: str | None = None
+    prompt_version: str
+    retrieval_log_id: UUID | None = None
+    citations: list[ConversationAICitationItem] = Field(default_factory=list)
+    citations_visible: bool = True
+    latency_ms: int | None = None
+    error_code: str | None = None
+    error_message: str | None = None
+    feedback: ConversationAIFeedbackValue | None = None
+    feedback_note: str | None = None
+    feedback_at: datetime | None = None
+    inserted_at: datetime | None = None
+    sent_message_id: UUID | None = None
+    sent_at: datetime | None = None
+    edited_before_send: bool = False
+    created_at: datetime
+    updated_at: datetime
+
+
+class ConversationAIDraftsListResponse(BaseModel):
+    conversation_id: UUID
+    items: list[ConversationAIDraftItem]

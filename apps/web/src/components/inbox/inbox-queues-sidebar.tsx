@@ -20,6 +20,13 @@ interface InboxQueuesSidebarProps {
   onSelectChannel: (channel: string) => void;
   selectedTagId: string;
   onSelectTagId: (tagId: string) => void;
+  selectedAssignee: string;
+  onSelectAssignee: (assignee: string) => void;
+  selectedDateFrom: string;
+  onSelectDateFrom: (dateFrom: string) => void;
+  selectedDateTo: string;
+  onSelectDateTo: (dateTo: string) => void;
+  onClearFilters?: () => void;
   realtimeMode: RealtimeConnectionMode;
   realtimeDetail: string;
   onManualRefresh: () => void;
@@ -36,6 +43,13 @@ export function InboxQueuesSidebar({
   onSelectChannel,
   selectedTagId,
   onSelectTagId,
+  selectedAssignee,
+  onSelectAssignee,
+  selectedDateFrom,
+  onSelectDateFrom,
+  selectedDateTo,
+  onSelectDateTo,
+  onClearFilters,
   realtimeMode,
   realtimeDetail,
   onManualRefresh,
@@ -114,9 +128,45 @@ export function InboxQueuesSidebar({
 
       {/* Facet Filters */}
       <div className="flex flex-col gap-3 border-t border-line pt-4">
-        <h2 className="px-1 text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
-          Filters
-        </h2>
+        <div className="flex items-center justify-between gap-2 px-1">
+          <h2 className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+            Filters
+          </h2>
+          {onClearFilters &&
+            (selectedPriority ||
+              selectedChannel ||
+              selectedTagId ||
+              selectedAssignee ||
+              selectedDateFrom ||
+              selectedDateTo) && (
+              <button
+                type="button"
+                onClick={onClearFilters}
+                className="text-[11px] font-medium text-accent hover:underline"
+              >
+                Reset
+              </button>
+            )}
+        </div>
+
+        <label className="flex flex-col gap-1 text-xs">
+          <span className="text-ink-secondary font-medium">Assigned agent</span>
+          <select
+            aria-label="Filter by assigned agent"
+            value={selectedAssignee}
+            onChange={(e) => onSelectAssignee(e.target.value)}
+            className="rounded-lg border border-line bg-canvas px-2.5 py-1.5 text-xs text-ink focus:border-accent focus:outline-none"
+          >
+            <option value="">All assignees</option>
+            <option value="me">Assigned to me</option>
+            <option value="unassigned">Unassigned</option>
+            {(filtersMeta?.assignable_agents ?? []).map((ag) => (
+              <option key={ag.id} value={ag.id}>
+                {ag.full_name}
+              </option>
+            ))}
+          </select>
+        </label>
 
         <label className="flex flex-col gap-1 text-xs">
           <span className="text-ink-secondary font-medium">Priority</span>
@@ -169,6 +219,29 @@ export function InboxQueuesSidebar({
             ))}
           </select>
         </label>
+
+        <div className="grid grid-cols-2 gap-2">
+          <label className="flex flex-col gap-1 text-xs">
+            <span className="text-ink-secondary font-medium">From date</span>
+            <input
+              type="date"
+              aria-label="Filter conversations from date"
+              value={selectedDateFrom}
+              onChange={(e) => onSelectDateFrom(e.target.value)}
+              className="rounded-lg border border-line bg-canvas px-2 py-1.5 text-xs text-ink focus:border-accent focus:outline-none"
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-xs">
+            <span className="text-ink-secondary font-medium">To date</span>
+            <input
+              type="date"
+              aria-label="Filter conversations to date"
+              value={selectedDateTo}
+              onChange={(e) => onSelectDateTo(e.target.value)}
+              className="rounded-lg border border-line bg-canvas px-2 py-1.5 text-xs text-ink focus:border-accent focus:outline-none"
+            />
+          </label>
+        </div>
       </div>
     </aside>
   );
