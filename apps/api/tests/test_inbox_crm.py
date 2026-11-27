@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from typing import Any
 from urllib.parse import parse_qs, urlparse
@@ -1055,20 +1056,33 @@ async def test_realtime_status_rbac_event_authorization_and_sse_stream(
         )
 
     # 3. Live SSE HTTP stream receives connected frame + authorized published event
-    chunks: list[str] = []
-    published = False
-    async with c_owner.stream(
-        "GET",
-        f"/api/v1/realtime/inbox/events?organization_id={org_id}&max_events=1&heartbeat_seconds=2",
-    ) as stream_resp:
-        assert stream_resp.status_code == 200
-        async for chunk in stream_resp.aiter_text():
-            chunks.append(chunk)
-            if not published and "event: connected" in chunk:
-                published = True
-                await inbox_realtime_broker.publish(
-                    event=public_event, settings=inbox_env["settings"]
-                )
+    connected_event = asyncio.Event()
+    orig_stream = inbox_realtime_broker.stream_authorized_events
+
+    async def _wrapped_stream(*args: Any, **kwargs: Any) -> AsyncIterator[str]:
+        async for frame in orig_stream(*args, **kwargs):
+            if "event: connected" in frame:
+                connected_event.set()
+            yield frame
+
+    async def _publish_when_subscribed() -> None:
+        await asyncio.wait_for(connected_event.wait(), timeout=5.0)
+        await inbox_realtime_broker.publish(event=public_event, settings=inbox_env["settings"])
+
+    inbox_realtime_broker.stream_authorized_events = _wrapped_stream  # type: ignore[method-assign]
+    try:
+        pub_task = asyncio.create_task(_publish_when_subscribed())
+        chunks: list[str] = []
+        async with c_owner.stream(
+            "GET",
+            f"/api/v1/realtime/inbox/events?organization_id={org_id}&max_events=1&heartbeat_seconds=2",
+        ) as stream_resp:
+            assert stream_resp.status_code == 200
+            async for chunk in stream_resp.aiter_text():
+                chunks.append(chunk)
+        await pub_task
+    finally:
+        inbox_realtime_broker.stream_authorized_events = orig_stream  # type: ignore[method-assign]
     joined = "".join(chunks)
     assert "event: connected" in joined
     assert "event: message.created" in joined
