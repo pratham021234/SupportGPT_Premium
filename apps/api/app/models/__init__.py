@@ -20,7 +20,14 @@ from app.models.inbox import (
     Customer,
     CustomerActivityEvent,
 )
-from app.models.knowledge import KnowledgeDocument, KnowledgeSource
+from app.models.knowledge import (
+    KnowledgeChunk,
+    KnowledgeCollection,
+    KnowledgeDocument,
+    KnowledgeIngestionJob,
+    KnowledgeRetrievalLog,
+    KnowledgeSource,
+)
 from app.models.onboarding import OrganizationOnboarding
 from app.models.onboarding_configs import AIAgentConfig, HumanSupportConfig, WidgetConfig
 from app.models.organization import Organization
@@ -77,7 +84,11 @@ __all__ = [
     "EscalationExecution",
     "EscalationRule",
     "HumanSupportConfig",
+    "KnowledgeChunk",
+    "KnowledgeCollection",
     "KnowledgeDocument",
+    "KnowledgeIngestionJob",
+    "KnowledgeRetrievalLog",
     "KnowledgeSource",
     "OperationalEvent",
     "Organization",

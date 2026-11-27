@@ -137,7 +137,7 @@ export function DashboardKnowledgeHealth({ knowledge }: DashboardKnowledgeHealth
           {dependency_message || "Knowledge synchronization active."}
         </span>
         <Link
-          href="/app/onboarding/knowledge"
+          href="/app/knowledge"
           className="inline-flex items-center gap-1 font-medium text-indigo-600 dark:text-indigo-400 hover:text-indigo-700 dark:hover:text-indigo-300 shrink-0"
         >
           <span>Manage Knowledge</span>

@@ -138,10 +138,19 @@ export interface DashboardKnowledgeHealthResponse {
   failed_sources: number;
   disabled_sources: number;
   total_chunks: number;
+  total_documents?: number;
+  indexed_documents?: number;
+  processing_documents?: number;
+  blocked_documents?: number;
+  failed_documents?: number;
+  indexed_chunks?: number;
   redis_status: string;
   qdrant_status: string;
   async_worker_available: boolean;
   vector_index_available: boolean;
+  embedding_configured?: boolean;
+  embedding_status?: string;
+  embedding_message?: string;
   dependency_message: string;
   recent_sources: KnowledgeSourceSummaryItem[];
 }

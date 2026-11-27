@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.dashboard_events import AIExecutionEvent, OperationalEvent
 from app.models.inbox import Conversation
-from app.models.knowledge import KnowledgeSource
+from app.models.knowledge import KnowledgeChunk, KnowledgeDocument, KnowledgeSource
 from app.models.onboarding import OrganizationOnboarding
 from app.models.onboarding_configs import AIAgentConfig, HumanSupportConfig, WidgetConfig
 from app.models.organization import Organization
@@ -128,7 +128,10 @@ class DashboardRepository:
                 func.count(KnowledgeSource.id),
                 func.coalesce(func.sum(KnowledgeSource.chunk_count), 0),
             )
-            .where(KnowledgeSource.organization_id == organization_id)
+            .where(
+                KnowledgeSource.organization_id == organization_id,
+                KnowledgeSource.archived_at.is_(None),
+            )
             .group_by(KnowledgeSource.status)
         )
         rows = (await self.session.execute(grouped_stmt)).all()
@@ -140,12 +143,40 @@ class DashboardRepository:
 
         recent_stmt = (
             select(KnowledgeSource)
-            .where(KnowledgeSource.organization_id == organization_id)
+            .where(
+                KnowledgeSource.organization_id == organization_id,
+                KnowledgeSource.archived_at.is_(None),
+            )
             .order_by(KnowledgeSource.updated_at.desc(), KnowledgeSource.created_at.desc())
             .limit(6)
         )
         recent = list((await self.session.scalars(recent_stmt)).all())
         return (status_counts, total_chunks, recent)
+
+    async def get_knowledge_document_health_aggregates(
+        self, organization_id: UUID
+    ) -> tuple[dict[str, int], int]:
+        """Aggregate current document indexing states and active indexed chunk count."""
+        doc_stmt = (
+            select(KnowledgeDocument.indexing_state, func.count(KnowledgeDocument.id))
+            .where(
+                KnowledgeDocument.organization_id == organization_id,
+                KnowledgeDocument.is_current.is_(True),
+                KnowledgeDocument.deleted_at.is_(None),
+                KnowledgeDocument.archived_at.is_(None),
+            )
+            .group_by(KnowledgeDocument.indexing_state)
+        )
+        doc_rows = (await self.session.execute(doc_stmt)).all()
+        doc_counts: dict[str, int] = {st: cnt or 0 for st, cnt in doc_rows}
+
+        chunk_stmt = select(func.count(KnowledgeChunk.id)).where(
+            KnowledgeChunk.organization_id == organization_id,
+            KnowledgeChunk.is_active.is_(True),
+            KnowledgeChunk.indexing_state == "indexed",
+        )
+        indexed_chunks = (await self.session.scalar(chunk_stmt)) or 0
+        return (doc_counts, indexed_chunks)
 
     async def get_ai_execution_summary(
         self,

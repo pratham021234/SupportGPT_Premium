@@ -81,4 +81,15 @@ Adds enterprise ticket management, timezone business calendars, SLA execution le
 - `escalation_rules` & `escalation_executions` (unique `uq_escalation_exec_org_rule_sla` preventing concurrent duplicates and tracking bounded retry schedules)
 - Additive RBAC permission seeding (`tickets.read_all/read_assigned/reply/internal_note/resolve/close/reopen/export`, `sla.read/manage`, `escalations.read/manage`).
 
+## Prompt 8 Additive Schema (`0008_enterprise_knowledge_rag`)
+
+Extends knowledge ingestion and adds vector/RAG governance tables on top of `0007_tickets_sla_escalations`:
+
+- `knowledge_collections`: Tenant folders with `visibility` (`workspace` | `restricted`), `allowed_role_ids` JSON ACLs, and soft archival.
+- `knowledge_sources` (extended additively) & `knowledge_documents` (extended additively with `collection_id`, `extracted_text_path`, `processing_state`, `indexing_state`, `embedding_model`, `embedding_dimensions`, `embedding_version`, `document_version`, `is_current`, `deleted_at`, `last_indexed_at`).
+- `knowledge_chunks`: Ordered chunk rows with unique `(organization_id, stable_chunk_id)` UUIDv5 keys, `content_checksum`, `token_count`, `page_number`, `section_heading`, `location_metadata`, and `indexing_state`.
+- `knowledge_ingestion_jobs`: Per-attempt stage ledger (`attempt_number`, `stage`, `status`, `duration_ms`, `error_code`, `safe_error_message`, `retry_count`, `worker_task_id`).
+- `knowledge_retrieval_logs`: Retrieval playground and search gap audit logs (`query_text`, filters, `result_count`, `top_score`, `insufficient_evidence`).
+- Additive RBAC permissions (`knowledge.manage_sources`, `knowledge.upload`, `knowledge.reprocess`, `knowledge.manage_collections`, `knowledge.inspect_chunks`, `knowledge.search`, `knowledge.manage_index`).
+
 

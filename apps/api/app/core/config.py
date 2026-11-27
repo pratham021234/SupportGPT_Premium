@@ -129,6 +129,13 @@ class Settings(BaseSettings):
     GEMINI_API_KEY: SecretStr | None = None
     OPENAI_API_KEY: SecretStr | None = None
     ANTHROPIC_API_KEY: SecretStr | None = None
+    EMBEDDING_PROVIDER: str = "gemini"
+    EMBEDDING_MODEL: str = "gemini-embedding-001"
+    EMBEDDING_DIMENSIONS: int = Field(default=768, ge=64, le=4096)
+    KNOWLEDGE_CHUNK_SIZE: int = Field(default=900, ge=100, le=8000)
+    KNOWLEDGE_CHUNK_OVERLAP: int = Field(default=120, ge=0, le=2000)
+    KNOWLEDGE_URL_FETCH_TIMEOUT_SECONDS: float = Field(default=10.0, gt=1.0, le=60.0)
+    KNOWLEDGE_URL_MAX_BYTES: int = Field(default=2_097_152, ge=1024, le=10_485_760)
 
     # Contact & Optional Outbound Email
     CONTACT_NOTIFICATION_EMAIL: str | None = None

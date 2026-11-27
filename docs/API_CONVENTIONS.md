@@ -68,4 +68,11 @@ When business modules are added in subsequent phases:
 - **Tickets (`/api/v1/tickets*`)**: `GET/POST /tickets`, `GET /tickets/queues`, `GET /tickets/filters`, `GET /tickets/export`, `GET/PATCH /tickets/{id}`, `POST /tickets/{id}/assign`, `/transition`, `/resolve`, `/close`, `/reopen`, `GET/POST /tickets/{id}/comments`, `POST /tickets/{id}/notes`, `POST/DELETE /tickets/{id}/links/conversations*`, plus `GET/POST /conversations/{id}/tickets`.
 - **SLA & Escalations (`/api/v1/sla/*`, `/api/v1/escalations/*`)**: `GET/POST/PATCH /sla/calendars*`, `POST/DELETE /sla/calendars/{id}/holidays*`, `GET/POST/PATCH /sla/policies*`, `POST /sla/preview`, `GET /sla/executions`, `GET /sla/runtime-status`, `GET/POST/PATCH /escalations/rules*`, `GET /escalations/executions`, `POST /escalations/evaluate`.
 
+## 7. Prompt 8 Knowledge Management & RAG Retrieval Endpoints
+
+- **Collections (`/api/v1/knowledge/collections*`)**: `GET`, `POST`, `PATCH /{id}`, `DELETE /{id}` enforcing `knowledge.manage_collections`, restricted visibility ACLs, and `ResourceAccessPolicy`.
+- **Sources (`/api/v1/knowledge/sources*`)**: `GET`, multipart `POST /upload` (`knowledge.upload`), SSRF-hardened `POST /url`, `POST /manual`, `PATCH /{id}` (`knowledge.manage_sources`), `POST /{id}/reprocess` (`knowledge.reprocess`), `DELETE /{id}` (Qdrant vector purge before SQL removal).
+- **Documents & Chunks (`/api/v1/knowledge/documents*`, `/chunks*`)**: `GET /documents`, `GET /documents/{id}`, `POST /documents/{id}/reprocess`, `DELETE /documents/{id}` (`knowledge.manage_index` + Qdrant vector removal), `GET /chunks`, `GET /chunks/{id}` (`knowledge.inspect_chunks`).
+- **Retrieval, Citations & Operations**: `POST /knowledge/search` (`knowledge.search`, returns `status = ok | no_evidence | unavailable` + `KnowledgeRetrievalLog`), `POST /knowledge/citations/verify`, `GET /knowledge/overview`, `GET /knowledge/readiness`, `GET /knowledge/jobs`, `GET /knowledge/gaps`.
+
 

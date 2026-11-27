@@ -149,10 +149,19 @@ class DashboardKnowledgeHealthResponse(BaseModel):
     failed_sources: int
     disabled_sources: int
     total_chunks: int
+    total_documents: int = 0
+    indexed_documents: int = 0
+    processing_documents: int = 0
+    blocked_documents: int = 0
+    failed_documents: int = 0
+    indexed_chunks: int = 0
     redis_status: str
     qdrant_status: str
     async_worker_available: bool
     vector_index_available: bool
+    embedding_configured: bool = False
+    embedding_status: str = "unconfigured"
+    embedding_message: str = ""
     dependency_message: str
     recent_sources: list[KnowledgeSourceSummaryItem]
 

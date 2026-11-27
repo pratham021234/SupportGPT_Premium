@@ -114,6 +114,24 @@ import type {
   TicketSummary,
   WorkingInterval,
 } from "@/types/tickets";
+import type {
+  CitationVerifyResponse,
+  KnowledgeActionResponse,
+  KnowledgeChunkItem,
+  KnowledgeChunkListResponse,
+  KnowledgeCollection,
+  KnowledgeCollectionListResponse,
+  KnowledgeDeleteResponse,
+  KnowledgeDocumentDetailResponse,
+  KnowledgeDocumentListResponse,
+  KnowledgeGapsResponse,
+  KnowledgeIngestionJobListResponse,
+  KnowledgeOverviewResponse,
+  KnowledgeReadinessResponse,
+  KnowledgeSearchResponse,
+  KnowledgeSourceItem,
+  KnowledgeSourceListResponse,
+} from "@/types/knowledge";
 
 export class ApiClientError extends Error {
   readonly status: number;
@@ -127,6 +145,13 @@ export class ApiClientError extends Error {
     this.code = code;
     this.requestId = requestId;
   }
+}
+
+export function getErrorMessage(error: unknown): string {
+  if (error instanceof ApiClientError || error instanceof Error) {
+    return error.message;
+  }
+  return "An unexpected error occurred.";
 }
 
 let inMemoryCsrfToken: string | null = null;
@@ -1812,6 +1837,357 @@ export async function evaluateEscalations(): Promise<EscalationRunEvaluationResp
   });
 }
 
+// ------------------------------------------------------------------
+// Knowledge & RAG API
+// ------------------------------------------------------------------
+
+export function fetchKnowledgeOverview(
+  signal?: AbortSignal,
+): Promise<KnowledgeOverviewResponse> {
+  return apiFetch<KnowledgeOverviewResponse>("/api/v1/knowledge/overview", {
+    method: "GET",
+    signal,
+  });
+}
+
+export function fetchKnowledgeReadiness(
+  signal?: AbortSignal,
+): Promise<KnowledgeReadinessResponse> {
+  return apiFetch<KnowledgeReadinessResponse>("/api/v1/knowledge/readiness", {
+    method: "GET",
+    signal,
+  });
+}
+
+export function fetchKnowledgeCollections(
+  includeArchived = false,
+  signal?: AbortSignal,
+): Promise<KnowledgeCollectionListResponse> {
+  const qs = includeArchived ? "?include_archived=true" : "";
+  return apiFetch<KnowledgeCollectionListResponse>(`/api/v1/knowledge/collections${qs}`, {
+    method: "GET",
+    signal,
+  });
+}
+
+export async function createKnowledgeCollection(payload: {
+  name: string;
+  slug?: string;
+  description?: string;
+  color?: string;
+  visibility?: "workspace" | "restricted";
+  allowed_role_ids?: string[];
+}): Promise<KnowledgeCollection> {
+  await ensureCsrfToken();
+  return apiFetch<KnowledgeCollection>("/api/v1/knowledge/collections", {
+    method: "POST",
+    includeCsrf: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateKnowledgeCollection(
+  collectionId: string,
+  payload: {
+    name?: string;
+    description?: string;
+    color?: string;
+    visibility?: "workspace" | "restricted";
+    allowed_role_ids?: string[];
+    is_archived?: boolean;
+  },
+): Promise<KnowledgeCollection> {
+  await ensureCsrfToken();
+  return apiFetch<KnowledgeCollection>(`/api/v1/knowledge/collections/${collectionId}`, {
+    method: "PATCH",
+    includeCsrf: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteKnowledgeCollection(
+  collectionId: string,
+): Promise<KnowledgeDeleteResponse> {
+  await ensureCsrfToken();
+  return apiFetch<KnowledgeDeleteResponse>(`/api/v1/knowledge/collections/${collectionId}`, {
+    method: "DELETE",
+    includeCsrf: true,
+  });
+}
+
+export function fetchKnowledgeSourcesList(
+  params: {
+    collection_id?: string;
+    source_type?: string;
+    status?: string;
+    search?: string;
+    include_archived?: boolean;
+    limit?: number;
+    offset?: number;
+  } = {},
+  signal?: AbortSignal,
+): Promise<KnowledgeSourceListResponse> {
+  const qs = new URLSearchParams();
+  if (params.collection_id) qs.set("collection_id", params.collection_id);
+  if (params.source_type) qs.set("source_type", params.source_type);
+  if (params.status) qs.set("status", params.status);
+  if (params.search) qs.set("search", params.search);
+  if (params.include_archived) qs.set("include_archived", "true");
+  if (params.limit !== undefined) qs.set("limit", String(params.limit));
+  if (params.offset !== undefined) qs.set("offset", String(params.offset));
+  const q = qs.toString();
+  return apiFetch<KnowledgeSourceListResponse>(`/api/v1/knowledge/sources${q ? `?${q}` : ""}`, {
+    method: "GET",
+    signal,
+  });
+}
+
+export async function uploadKnowledgeFileSource(payload: {
+  file: File;
+  name?: string;
+  description?: string;
+  collection_id?: string;
+  process_now?: boolean;
+}): Promise<KnowledgeActionResponse> {
+  await ensureCsrfToken();
+  const form = new FormData();
+  form.append("file", payload.file);
+  if (payload.name) form.append("name", payload.name);
+  if (payload.description) form.append("description", payload.description);
+  if (payload.collection_id) form.append("collection_id", payload.collection_id);
+  form.append("process_now", String(payload.process_now ?? true));
+  return apiFetch<KnowledgeActionResponse>("/api/v1/knowledge/sources/upload", {
+    method: "POST",
+    includeCsrf: true,
+    timeoutMs: 30000,
+    body: form,
+  });
+}
+
+export async function createKnowledgeUrlSource(payload: {
+  name: string;
+  url: string;
+  description?: string;
+  collection_id?: string;
+  process_now?: boolean;
+}): Promise<KnowledgeActionResponse> {
+  await ensureCsrfToken();
+  return apiFetch<KnowledgeActionResponse>("/api/v1/knowledge/sources/url", {
+    method: "POST",
+    includeCsrf: true,
+    timeoutMs: 25000,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function createKnowledgeManualSource(payload: {
+  name: string;
+  content: string;
+  source_type?: "manual" | "faq";
+  description?: string;
+  collection_id?: string;
+  process_now?: boolean;
+}): Promise<KnowledgeActionResponse> {
+  await ensureCsrfToken();
+  return apiFetch<KnowledgeActionResponse>("/api/v1/knowledge/sources/manual", {
+    method: "POST",
+    includeCsrf: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateKnowledgeSource(
+  sourceId: string,
+  payload: {
+    name?: string;
+    description?: string;
+    collection_id?: string | null;
+    clear_collection?: boolean;
+    status?: "disabled" | "pending";
+  },
+): Promise<KnowledgeSourceItem> {
+  await ensureCsrfToken();
+  return apiFetch<KnowledgeSourceItem>(`/api/v1/knowledge/sources/${sourceId}`, {
+    method: "PATCH",
+    includeCsrf: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function reprocessKnowledgeSource(
+  sourceId: string,
+): Promise<KnowledgeActionResponse> {
+  await ensureCsrfToken();
+  return apiFetch<KnowledgeActionResponse>(`/api/v1/knowledge/sources/${sourceId}/reprocess`, {
+    method: "POST",
+    includeCsrf: true,
+    timeoutMs: 25000,
+  });
+}
+
+export async function deleteKnowledgeSourceRecord(
+  sourceId: string,
+): Promise<KnowledgeDeleteResponse> {
+  await ensureCsrfToken();
+  return apiFetch<KnowledgeDeleteResponse>(`/api/v1/knowledge/sources/${sourceId}`, {
+    method: "DELETE",
+    includeCsrf: true,
+  });
+}
+
+export function fetchKnowledgeDocuments(
+  params: {
+    source_id?: string;
+    collection_id?: string;
+    processing_state?: string;
+    indexing_state?: string;
+    search?: string;
+    limit?: number;
+    offset?: number;
+  } = {},
+  signal?: AbortSignal,
+): Promise<KnowledgeDocumentListResponse> {
+  const qs = new URLSearchParams();
+  if (params.source_id) qs.set("source_id", params.source_id);
+  if (params.collection_id) qs.set("collection_id", params.collection_id);
+  if (params.processing_state) qs.set("processing_state", params.processing_state);
+  if (params.indexing_state) qs.set("indexing_state", params.indexing_state);
+  if (params.search) qs.set("search", params.search);
+  if (params.limit !== undefined) qs.set("limit", String(params.limit));
+  if (params.offset !== undefined) qs.set("offset", String(params.offset));
+  const q = qs.toString();
+  return apiFetch<KnowledgeDocumentListResponse>(
+    `/api/v1/knowledge/documents${q ? `?${q}` : ""}`,
+    { method: "GET", signal },
+  );
+}
+
+export function fetchKnowledgeDocumentDetail(
+  documentId: string,
+  signal?: AbortSignal,
+): Promise<KnowledgeDocumentDetailResponse> {
+  return apiFetch<KnowledgeDocumentDetailResponse>(`/api/v1/knowledge/documents/${documentId}`, {
+    method: "GET",
+    signal,
+  });
+}
+
+export async function reprocessKnowledgeDocument(
+  documentId: string,
+): Promise<KnowledgeActionResponse> {
+  await ensureCsrfToken();
+  return apiFetch<KnowledgeActionResponse>(`/api/v1/knowledge/documents/${documentId}/reprocess`, {
+    method: "POST",
+    includeCsrf: true,
+    timeoutMs: 25000,
+  });
+}
+
+export async function deleteKnowledgeDocumentRecord(
+  documentId: string,
+): Promise<KnowledgeDeleteResponse> {
+  await ensureCsrfToken();
+  return apiFetch<KnowledgeDeleteResponse>(`/api/v1/knowledge/documents/${documentId}`, {
+    method: "DELETE",
+    includeCsrf: true,
+  });
+}
+
+export function fetchKnowledgeChunks(
+  params: {
+    document_id?: string;
+    source_id?: string;
+    collection_id?: string;
+    indexing_state?: string;
+    search?: string;
+    limit?: number;
+    offset?: number;
+  } = {},
+  signal?: AbortSignal,
+): Promise<KnowledgeChunkListResponse> {
+  const qs = new URLSearchParams();
+  if (params.document_id) qs.set("document_id", params.document_id);
+  if (params.source_id) qs.set("source_id", params.source_id);
+  if (params.collection_id) qs.set("collection_id", params.collection_id);
+  if (params.indexing_state) qs.set("indexing_state", params.indexing_state);
+  if (params.search) qs.set("search", params.search);
+  if (params.limit !== undefined) qs.set("limit", String(params.limit));
+  if (params.offset !== undefined) qs.set("offset", String(params.offset));
+  const q = qs.toString();
+  return apiFetch<KnowledgeChunkListResponse>(`/api/v1/knowledge/chunks${q ? `?${q}` : ""}`, {
+    method: "GET",
+    signal,
+  });
+}
+
+export function fetchKnowledgeChunkDetail(
+  chunkId: string,
+  signal?: AbortSignal,
+): Promise<KnowledgeChunkItem> {
+  return apiFetch<KnowledgeChunkItem>(`/api/v1/knowledge/chunks/${chunkId}`, {
+    method: "GET",
+    signal,
+  });
+}
+
+export async function searchKnowledgePlayground(payload: {
+  query: string;
+  top_k?: number;
+  similarity_threshold?: number;
+  collection_id?: string;
+  source_id?: string;
+  document_id?: string;
+}): Promise<KnowledgeSearchResponse> {
+  await ensureCsrfToken();
+  return apiFetch<KnowledgeSearchResponse>("/api/v1/knowledge/search", {
+    method: "POST",
+    includeCsrf: true,
+    timeoutMs: 20000,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function verifyKnowledgeCitations(
+  citations: Array<{ chunk_id?: string; stable_chunk_id?: string; score?: number }>,
+): Promise<CitationVerifyResponse> {
+  await ensureCsrfToken();
+  return apiFetch<CitationVerifyResponse>("/api/v1/knowledge/citations/verify", {
+    method: "POST",
+    includeCsrf: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ citations }),
+  });
+}
+
+export function fetchKnowledgeJobs(
+  params: { source_id?: string; status?: string; limit?: number; offset?: number } = {},
+  signal?: AbortSignal,
+): Promise<KnowledgeIngestionJobListResponse> {
+  const qs = new URLSearchParams();
+  if (params.source_id) qs.set("source_id", params.source_id);
+  if (params.status) qs.set("status", params.status);
+  if (params.limit !== undefined) qs.set("limit", String(params.limit));
+  if (params.offset !== undefined) qs.set("offset", String(params.offset));
+  const q = qs.toString();
+  return apiFetch<KnowledgeIngestionJobListResponse>(
+    `/api/v1/knowledge/jobs${q ? `?${q}` : ""}`,
+    { method: "GET", signal },
+  );
+}
+
+export function fetchKnowledgeGaps(signal?: AbortSignal): Promise<KnowledgeGapsResponse> {
+  return apiFetch<KnowledgeGapsResponse>("/api/v1/knowledge/gaps", {
+    method: "GET",
+    signal,
+  });
+}
+
 export const apiClient = {
   fetchDashboardOverview,
   fetchDashboardMetrics,
@@ -1881,5 +2257,29 @@ export const apiClient = {
   updateEscalationRule,
   fetchEscalationExecutions,
   evaluateEscalations,
+  fetchRbacRoles,
+  fetchKnowledgeOverview,
+  fetchKnowledgeReadiness,
+  fetchKnowledgeCollections,
+  createKnowledgeCollection,
+  updateKnowledgeCollection,
+  deleteKnowledgeCollection,
+  fetchKnowledgeSourcesList,
+  uploadKnowledgeFileSource,
+  createKnowledgeUrlSource,
+  createKnowledgeManualSource,
+  updateKnowledgeSource,
+  reprocessKnowledgeSource,
+  deleteKnowledgeSourceRecord,
+  fetchKnowledgeDocuments,
+  fetchKnowledgeDocumentDetail,
+  reprocessKnowledgeDocument,
+  deleteKnowledgeDocumentRecord,
+  fetchKnowledgeChunks,
+  fetchKnowledgeChunkDetail,
+  searchKnowledgePlayground,
+  verifyKnowledgeCitations,
+  fetchKnowledgeJobs,
+  fetchKnowledgeGaps,
 };
 

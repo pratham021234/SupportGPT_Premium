@@ -130,4 +130,12 @@ Once persisted Ticket or SLA records exist (`COUNT(tickets) > 0` or `COUNT(sla_p
 - **Cache Epoch Invalidation**: Ticket, SLA clock/policy, and Escalation mutations bump `dashboard:v1:orgver:{organization_id}` so cached KPI/overview payloads invalidate immediately without cross-tenant interference.
 - **Empty Organization Integrity**: Organizations without tickets or SLA policies still preserve `"unavailable"` on those metrics rather than fabricating zeroes, and `csat_score` remains `"unavailable"` until CSAT is implemented.
 
+---
+
+## 7. Prompt 8 Knowledge Health & Indexing Readiness Integration
+
+- **Additive Knowledge Health Telemetry**: `GET /api/v1/dashboard/knowledge-health` extends `DashboardKnowledgeHealthResponse` with current document counts (`total_documents`, `indexed_documents`, `processing_documents`, `blocked_documents`, `failed_documents`), active indexed chunk count (`indexed_chunks`), and honest embedding provider readiness (`embedding_configured`, `embedding_status`, `embedding_message`).
+- **Honest Infrastructure States**: When `GEMINI_API_KEY` is unconfigured or Qdrant is unreachable, `embedding_configured = false` and `blocked_documents` accurately reflect documents awaiting indexing—never simulated as healthy.
+- **Cache Epoch Invalidation**: Knowledge collection, source, document deletion, and pipeline completion mutations call `invalidate_org_dashboard_cache(...)` cleanly.
+
 

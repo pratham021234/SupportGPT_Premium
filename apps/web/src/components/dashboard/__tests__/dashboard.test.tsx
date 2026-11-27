@@ -526,12 +526,12 @@ describe("Enterprise Application Shell & Dashboard UI", () => {
       // Planned items toggle exists (initially shows planned modules)
       const hideToggle = screen.getByRole("button", { name: /hide planned modules/i });
       expect(hideToggle).toBeInTheDocument();
-      expect(screen.getByText("Collections")).toBeInTheDocument();
+      expect(screen.getByText("AI Overview")).toBeInTheDocument();
 
       // Click to hide planned modules
       await userEvent.click(hideToggle);
       expect(screen.getByRole("button", { name: /show planned modules/i })).toBeInTheDocument();
-      expect(screen.queryByText("Collections")).not.toBeInTheDocument();
+      expect(screen.queryByText("AI Overview")).not.toBeInTheDocument();
     });
 
     it("renders workspace switcher with multi-tenant org list and switch action", async () => {

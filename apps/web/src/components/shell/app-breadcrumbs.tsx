@@ -26,6 +26,36 @@ const ROUTE_CRUMBS: Record<string, Crumb[]> = {
     { label: "Support Operations" },
     { label: "Customers" },
   ],
+  "/app/knowledge": [
+    { label: "Workspace", href: "/app" },
+    { label: "Knowledge" },
+    { label: "Overview" },
+  ],
+  "/app/knowledge/sources": [
+    { label: "Workspace", href: "/app" },
+    { label: "Knowledge", href: "/app/knowledge" },
+    { label: "Sources & Documents" },
+  ],
+  "/app/knowledge/collections": [
+    { label: "Workspace", href: "/app" },
+    { label: "Knowledge", href: "/app/knowledge" },
+    { label: "Collections" },
+  ],
+  "/app/knowledge/chunks": [
+    { label: "Workspace", href: "/app" },
+    { label: "Knowledge", href: "/app/knowledge" },
+    { label: "Chunks Explorer" },
+  ],
+  "/app/knowledge/playground": [
+    { label: "Workspace", href: "/app" },
+    { label: "Knowledge", href: "/app/knowledge" },
+    { label: "Search Playground" },
+  ],
+  "/app/knowledge/gaps": [
+    { label: "Workspace", href: "/app" },
+    { label: "Knowledge", href: "/app/knowledge" },
+    { label: "Knowledge Gaps" },
+  ],
   "/app/settings/team": [
     { label: "Workspace", href: "/app" },
     { label: "Administration" },
@@ -67,6 +97,13 @@ export function AppBreadcrumbs() {
       { label: "Support Operations" },
       { label: "Tickets", href: "/app/tickets" },
       { label: "Ticket Detail" },
+    ];
+  } else if (pathname.startsWith("/app/knowledge/documents/")) {
+    crumbs = [
+      { label: "Workspace", href: "/app" },
+      { label: "Knowledge", href: "/app/knowledge" },
+      { label: "Sources", href: "/app/knowledge/sources" },
+      { label: "Document Detail" },
     ];
   } else if (pathname.startsWith("/app/customers/")) {
     crumbs = [

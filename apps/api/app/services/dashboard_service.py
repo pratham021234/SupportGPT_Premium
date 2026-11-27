@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import Settings
 from app.core.exceptions import AppError, AuthorizationError
 from app.core.security import TenantContext
+from app.integrations.ai.embeddings import inspect_embedding_readiness
 from app.repositories.dashboard_repository import DashboardRepository
 from app.schemas.dashboard import (
     DashboardActivityItem,
@@ -203,7 +204,7 @@ def _format_audit_description(action: str, metadata: dict[str, Any] | None) -> s
 
 
 def _format_duration_seconds(seconds: float) -> str:
-    sec = int(round(seconds))
+    sec = round(seconds)
     if sec < 60:
         return f"{sec}s"
     mins, rem = divmod(sec, 60)
@@ -907,7 +908,11 @@ class DashboardService:
         counts, total_chunks, recent = await self._repo.get_knowledge_health_aggregates(
             tenant.organization_id
         )
+        doc_counts, indexed_chunks = await self._repo.get_knowledge_document_health_aggregates(
+            tenant.organization_id
+        )
         deps = await inspect_ingestion_dependencies(self._settings)
+        embed = inspect_embedding_readiness(self._settings)
         return DashboardKnowledgeHealthResponse(
             organization_id=tenant.organization_id,
             generated_at=now,
@@ -918,10 +923,21 @@ class DashboardService:
             failed_sources=counts.get("failed", 0),
             disabled_sources=counts.get("disabled", 0),
             total_chunks=total_chunks,
+            total_documents=sum(doc_counts.values()),
+            indexed_documents=doc_counts.get("indexed", 0),
+            processing_documents=(
+                doc_counts.get("processing", 0) + doc_counts.get("pending", 0)
+            ),
+            blocked_documents=doc_counts.get("blocked_unconfigured", 0),
+            failed_documents=doc_counts.get("failed", 0) + doc_counts.get("stale", 0),
+            indexed_chunks=indexed_chunks,
             redis_status=deps.redis_status,
             qdrant_status=deps.qdrant_status,
             async_worker_available=deps.async_worker_available,
             vector_index_available=deps.vector_index_available,
+            embedding_configured=embed.configured,
+            embedding_status=embed.status,
+            embedding_message=embed.message,
             dependency_message=deps.message,
             recent_sources=[
                 KnowledgeSourceSummaryItem(
