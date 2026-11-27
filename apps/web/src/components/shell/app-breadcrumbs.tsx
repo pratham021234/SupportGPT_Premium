@@ -88,6 +88,11 @@ const ROUTE_CRUMBS: Record<string, Crumb[]> = {
     { label: "Administration" },
     { label: "Support Widget" },
   ],
+  "/app/analytics": [
+    { label: "Workspace", href: "/app" },
+    { label: "Insights" },
+    { label: "Enterprise Analytics" },
+  ],
 };
 
 export function AppBreadcrumbs() {

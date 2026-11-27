@@ -287,6 +287,11 @@ class KnowledgeRetrievalLog(Base, TimestampMixin, TenantScopedMixin):
             "insufficient_evidence",
             "created_at",
         ),
+        Index(
+            "ix_knowledge_retrieval_org_created",
+            "organization_id",
+            "created_at",
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)

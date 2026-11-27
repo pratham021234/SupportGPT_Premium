@@ -1316,6 +1316,7 @@ class WidgetService:
         if conv.status == "resolved":
             conv.status = "open"
             conv.reopened_at = now
+            conv.reopen_count = (conv.reopen_count or 0) + 1
 
         seq = await self._inbox_repo.next_message_sequence(conv.id)
         cust_msg = ConversationMessage(
@@ -1500,6 +1501,7 @@ class WidgetService:
         if conv.status == "resolved":
             conv.status = "open"
             conv.reopened_at = now
+            conv.reopen_count = (conv.reopen_count or 0) + 1
         conv.last_message_at = now
         preview = _preview_text(notice_body)
         conv.last_message_preview = preview

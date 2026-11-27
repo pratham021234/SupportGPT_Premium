@@ -1026,6 +1026,7 @@ class ConversationService:
         if target_conv.status in {"resolved", "closed"}:
             target_conv.status = "open"
             target_conv.reopened_at = now
+            target_conv.reopen_count = (target_conv.reopen_count or 0) + 1
             target_conv.resolved_at = None
             target_conv.closed_at = None
             target_conv.resolution_type = None
@@ -1786,10 +1787,12 @@ class ConversationService:
         _bump_version(conv, payload.expected_version)
 
         now = datetime.now(UTC)
-        conv.status = "open"
-        conv.reopened_at = now
-        conv.closed_at = None
-        conv.resolved_at = None
+        if conv.status in {"resolved", "closed"}:
+            conv.status = "open"
+            conv.reopened_at = now
+            conv.reopen_count = (conv.reopen_count or 0) + 1
+            conv.closed_at = None
+            conv.resolved_at = None
         conv.resolution_type = None
         conv.resolved_by_user_id = None
 

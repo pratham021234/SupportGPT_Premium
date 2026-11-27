@@ -108,4 +108,12 @@ Extends organization widget configuration and adds signed anonymous visitor sess
 - `widget_visitor_sessions`: Organization- and widget-scoped visitor identity ledger (`public_visitor_id`, unique `token_hash`, `token_version`, `status`, `customer_id`, `last_conversation_id`, `origin_domain`, `visitor_name`, `visitor_email`, masked `ip_prefix`, `user_agent`, `expires_at`, `last_seen_at`, `revoked_at`)
 - Additive RBAC permissions (`widget.read`, `widget.manage`) seeded idempotently for system roles (`owner`, `admin`, and `widget.read` on `support_manager`).
 
+## Prompt 11 Additive Schema (`0011_enterprise_analytics`)
+
+Adds analytics reporting column support, composite time-window indexes, and granular analytics RBAC permissions on top of `0010_customer_widget_runtime`:
+
+- `conversations`: adds `reopen_count` (`INTEGER NOT NULL DEFAULT 0`, incremented cleanly across inbox/widget reopen paths) and composite indexes (`ix_conversations_org_created`, `ix_conversations_org_resolved_at`, `ix_conversations_org_reopened_at`).
+- Composite windowing indexes added across `conversation_ai_drafts` (`ix_conv_ai_drafts_org_status_created`), `tickets` (`ix_tickets_org_created`, `ix_tickets_org_resolved_at`), `sla_execution_records` (`ix_sla_exec_org_breached_at`), `ai_execution_events` (`ix_ai_execution_events_org_context_created`), and `knowledge_retrieval_logs` (`ix_knowledge_retrieval_org_created`).
+- Additive RBAC permissions (`analytics.view`, `analytics.view_conversations`, `analytics.view_performance`, `analytics.view_sla`, `analytics.view_agents`, `analytics.view_tickets`, `analytics.view_ai`, `analytics.view_knowledge`) seeded idempotently via `INSERT ... ON CONFLICT DO NOTHING` and bound to `owner`, `admin`, `support_manager`, `analyst_viewer`, and `ai_knowledge_manager` (limited to `view`, `view_ai`, `view_knowledge`).
+
 

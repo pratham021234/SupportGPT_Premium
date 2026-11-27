@@ -132,6 +132,9 @@ class Conversation(Base, TimestampMixin, TenantScopedMixin):
             "created_at",
         ),
         Index("ix_conversations_org_priority_status", "organization_id", "priority", "status"),
+        Index("ix_conversations_org_created", "organization_id", "created_at"),
+        Index("ix_conversations_org_resolved_at", "organization_id", "resolved_at"),
+        Index("ix_conversations_org_reopened_at", "organization_id", "reopened_at"),
     )
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
@@ -180,6 +183,9 @@ class Conversation(Base, TimestampMixin, TenantScopedMixin):
     )
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     reopened_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    reopen_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     resolution_type: Mapped[str | None] = mapped_column(String(32), nullable=True)
     resolved_by_user_id: Mapped[UUID | None] = mapped_column(
@@ -498,6 +504,12 @@ class ConversationAIDraft(Base, TimestampMixin, TenantScopedMixin):
             "ix_conv_ai_drafts_org_conv_created",
             "organization_id",
             "conversation_id",
+            "created_at",
+        ),
+        Index(
+            "ix_conv_ai_drafts_org_status_created",
+            "organization_id",
+            "status",
             "created_at",
         ),
     )

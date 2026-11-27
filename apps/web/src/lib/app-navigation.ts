@@ -285,10 +285,10 @@ export const APP_NAV_GROUPS: readonly AppNavGroup[] = [
       {
         key: "analytics",
         label: "Analytics",
+        href: "/app/analytics",
         icon: BarChart3,
-        availability: "planned",
-        plannedPhaseNote: "Analytics phase",
-        requiredAnyPermissions: ["analytics.read"],
+        availability: "live",
+        requiredAnyPermissions: ["analytics.view", "analytics.read"],
       },
       {
         key: "automation",
@@ -301,10 +301,10 @@ export const APP_NAV_GROUPS: readonly AppNavGroup[] = [
       {
         key: "reports",
         label: "Reports",
+        href: "/app/analytics?tab=exports",
         icon: Gauge,
-        availability: "planned",
-        plannedPhaseNote: "Analytics phase",
-        requiredAnyPermissions: ["analytics.read", "analytics.export"],
+        availability: "live",
+        requiredAnyPermissions: ["analytics.export", "analytics.view", "analytics.read"],
       },
     ],
   },

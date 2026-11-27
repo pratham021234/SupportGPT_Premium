@@ -88,4 +88,9 @@ When business modules are added in subsequent phases:
   - `GET /widget/bootstrap/{widget_id}` & `POST /widget/sessions` (origin/domain allowlist validated, rate-limited, returns HS256-signed visitor token without exposing admin secrets or internal IDs).
   - Visitor-session-authenticated endpoints (`X-Widget-Session`, or `session_token` query on EventSource SSE): `GET/POST /widget/conversations`, `GET /widget/conversations/{id}`, `POST /messages`, `POST /handoff`, `POST /ticket`, `POST /close`, and `GET /events`. Returns `404` on foreign/cross-tenant conversation IDs and excludes `visibility == "internal"` notes.
 
+## 10. Prompt 11 Enterprise Analytics & Reporting Endpoints
+
+- **Organization Analytics (`/api/v1/analytics/*`)**: `GET /analytics/filters`, `GET /analytics/overview`, `GET /analytics/conversations`, `GET /analytics/performance`, `GET /analytics/sla`, `GET /analytics/agents`, `GET /analytics/tickets`, `GET /analytics/ai`, `GET /analytics/knowledge`, and `GET /analytics/export/{report}` (`conversations | tickets | sla | agents | ai | knowledge`). Each section enforces granular `analytics.view_*` permissions and timezone-aligned preset/custom windows; exports additionally require `analytics.export` and neutralize spreadsheet formula triggers (`=`, `+`, `-`, `@`, `\t`, `\r`).
+- **Platform Telemetry (`/api/v1/platform/analytics`)**: Strictly gated by `platform.health.read` + `platform.ai_usage.read` (`403` for tenant users), returning aggregate cross-tenant operational counts without exposing private customer or query content.
+
 

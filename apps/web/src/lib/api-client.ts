@@ -1,5 +1,18 @@
 import { env } from "@/lib/env";
 import type {
+  AnalyticsAgentsResponse,
+  AnalyticsAiResponse,
+  AnalyticsConversationsResponse,
+  AnalyticsFiltersMetadataResponse,
+  AnalyticsKnowledgeResponse,
+  AnalyticsOverviewResponse,
+  AnalyticsPerformanceResponse,
+  AnalyticsQueryParams,
+  AnalyticsReportKey,
+  AnalyticsSlaResponse,
+  AnalyticsTicketsResponse,
+} from "@/types/analytics";
+import type {
   ApiErrorEnvelope,
   ContactSubmissionPayload,
   ContactSubmissionResponse,
@@ -2562,6 +2575,99 @@ export function buildWidgetEventsUrl(
   return `${baseUrl}/api/v1/widget/conversations/${encodeURIComponent(conversationId)}/events?${qs.toString()}`;
 }
 
+function buildAnalyticsSearchParams(params: AnalyticsQueryParams): string {
+  const qs = new URLSearchParams({ preset: params.preset });
+  if (params.start_date) qs.set("start_date", params.start_date);
+  if (params.end_date) qs.set("end_date", params.end_date);
+  if (params.channel) qs.set("channel", params.channel);
+  if (params.priority) qs.set("priority", params.priority);
+  if (params.status) qs.set("status", params.status);
+  if (params.agent_user_id) qs.set("agent_user_id", params.agent_user_id);
+  if (params.tag_id) qs.set("tag_id", params.tag_id);
+  if (params.category) qs.set("category", params.category);
+  if (params.sla_policy_id) qs.set("sla_policy_id", params.sla_policy_id);
+  if (params.ai_context) qs.set("ai_context", params.ai_context);
+  if (params.collection_id) qs.set("collection_id", params.collection_id);
+  if (params.refresh) qs.set("refresh", "true");
+  return qs.toString();
+}
+
+export function fetchAnalyticsFilters(): Promise<AnalyticsFiltersMetadataResponse> {
+  return apiFetch<AnalyticsFiltersMetadataResponse>("/api/v1/analytics/filters");
+}
+
+export function fetchAnalyticsOverview(
+  params: AnalyticsQueryParams,
+): Promise<AnalyticsOverviewResponse> {
+  return apiFetch<AnalyticsOverviewResponse>(
+    `/api/v1/analytics/overview?${buildAnalyticsSearchParams(params)}`,
+  );
+}
+
+export function fetchAnalyticsConversations(
+  params: AnalyticsQueryParams,
+): Promise<AnalyticsConversationsResponse> {
+  return apiFetch<AnalyticsConversationsResponse>(
+    `/api/v1/analytics/conversations?${buildAnalyticsSearchParams(params)}`,
+  );
+}
+
+export function fetchAnalyticsPerformance(
+  params: AnalyticsQueryParams,
+): Promise<AnalyticsPerformanceResponse> {
+  return apiFetch<AnalyticsPerformanceResponse>(
+    `/api/v1/analytics/performance?${buildAnalyticsSearchParams(params)}`,
+  );
+}
+
+export function fetchAnalyticsSla(
+  params: AnalyticsQueryParams,
+): Promise<AnalyticsSlaResponse> {
+  return apiFetch<AnalyticsSlaResponse>(
+    `/api/v1/analytics/sla?${buildAnalyticsSearchParams(params)}`,
+  );
+}
+
+export function fetchAnalyticsAgents(
+  params: AnalyticsQueryParams,
+): Promise<AnalyticsAgentsResponse> {
+  return apiFetch<AnalyticsAgentsResponse>(
+    `/api/v1/analytics/agents?${buildAnalyticsSearchParams(params)}`,
+  );
+}
+
+export function fetchAnalyticsTickets(
+  params: AnalyticsQueryParams,
+): Promise<AnalyticsTicketsResponse> {
+  return apiFetch<AnalyticsTicketsResponse>(
+    `/api/v1/analytics/tickets?${buildAnalyticsSearchParams(params)}`,
+  );
+}
+
+export function fetchAnalyticsAi(
+  params: AnalyticsQueryParams,
+): Promise<AnalyticsAiResponse> {
+  return apiFetch<AnalyticsAiResponse>(
+    `/api/v1/analytics/ai?${buildAnalyticsSearchParams(params)}`,
+  );
+}
+
+export function fetchAnalyticsKnowledge(
+  params: AnalyticsQueryParams,
+): Promise<AnalyticsKnowledgeResponse> {
+  return apiFetch<AnalyticsKnowledgeResponse>(
+    `/api/v1/analytics/knowledge?${buildAnalyticsSearchParams(params)}`,
+  );
+}
+
+export function getAnalyticsExportUrl(
+  report: AnalyticsReportKey,
+  params: AnalyticsQueryParams,
+): string {
+  const baseUrl = env.NEXT_PUBLIC_API_BASE_URL.replace(/\/$/, "");
+  return `${baseUrl}/api/v1/analytics/export/${encodeURIComponent(report)}?${buildAnalyticsSearchParams(params)}`;
+}
+
 export const apiClient = {
   fetchDashboardOverview,
   fetchDashboardMetrics,
@@ -2676,5 +2782,15 @@ export const apiClient = {
   createWidgetTicket,
   closeWidgetConversation,
   buildWidgetEventsUrl,
+  fetchAnalyticsFilters,
+  fetchAnalyticsOverview,
+  fetchAnalyticsConversations,
+  fetchAnalyticsPerformance,
+  fetchAnalyticsSla,
+  fetchAnalyticsAgents,
+  fetchAnalyticsTickets,
+  fetchAnalyticsAi,
+  fetchAnalyticsKnowledge,
+  getAnalyticsExportUrl,
 };
 

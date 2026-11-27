@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+from datetime import date
+
 from fastapi import APIRouter, Depends, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import AuthenticatedContext, require_platform_permissions
+from app.core.config import Settings, get_settings
 from app.core.csrf import enforce_csrf_protection
 from app.db.session import get_db
+from app.schemas.analytics import AnalyticsDatePreset, PlatformAnalyticsResponse
 from app.schemas.rbac import (
     PlatformAuditLogsListResponse,
     PlatformPermissionResponse,
@@ -15,6 +19,7 @@ from app.schemas.rbac import (
     PlatformRoleAssignmentResponse,
     PlatformRoleSummary,
 )
+from app.services.analytics_service import AnalyticsService
 from app.services.rbac_service import PlatformRbacService
 
 router = APIRouter(prefix="/platform")
@@ -82,3 +87,25 @@ async def list_platform_audit_logs(
     db: AsyncSession = Depends(get_db),
 ) -> PlatformAuditLogsListResponse:
     return await PlatformRbacService(db).list_platform_audit_logs(limit=limit)
+
+
+@router.get(
+    "/analytics",
+    response_model=PlatformAnalyticsResponse,
+    summary="Fetch isolated platform-wide operational aggregate telemetry",
+)
+async def get_platform_analytics(
+    preset: AnalyticsDatePreset = Query(default="7d"),
+    start_date: date | None = Query(default=None),
+    end_date: date | None = Query(default=None),
+    _: AuthenticatedContext = Depends(
+        require_platform_permissions("platform.health.read", "platform.ai_usage.read")
+    ),
+    settings: Settings = Depends(get_settings),
+    db: AsyncSession = Depends(get_db),
+) -> PlatformAnalyticsResponse:
+    return await AnalyticsService(db, settings).get_platform_analytics(
+        preset=preset,
+        start_date=start_date,
+        end_date=end_date,
+    )

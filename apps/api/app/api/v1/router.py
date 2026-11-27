@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
+from app.api.v1.analytics import router as analytics_router
 from app.api.v1.auth import router as auth_router
 from app.api.v1.contact import router as contact_router
 from app.api.v1.conversations import router as conversations_router
@@ -34,5 +35,6 @@ v1_router.include_router(tickets_router, tags=["Tickets & Lifecycle"])
 v1_router.include_router(sla_router, tags=["SLAs, Calendars & Escalations"])
 v1_router.include_router(realtime_router, tags=["Real-Time Events"])
 v1_router.include_router(dashboard_router, tags=["Dashboard"])
+v1_router.include_router(analytics_router, tags=["Enterprise Analytics"])
 v1_router.include_router(platform_router, tags=["Platform Administration"])
 v1_router.include_router(widget_router, tags=["Support Widget"])

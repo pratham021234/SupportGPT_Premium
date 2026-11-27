@@ -228,6 +228,7 @@ _(Replace `.\.venv\Scripts\...` with `.venv/bin/...` on macOS/Linux.)_
 - [Escalations & Worker Architecture](docs/ESCALATIONS.md)
 - [Enterprise Knowledge & RAG Engine](docs/KNOWLEDGE_BASE.md)
 - [Customer Support Widget](docs/CUSTOMER_WIDGET.md)
+- [Enterprise Analytics & Reporting](docs/ANALYTICS.md)
 - [Real-Time Streaming](docs/REALTIME.md)
 - [Channel Adapters](docs/CHANNEL_ADAPTERS.md)
 - [Security Baseline](docs/SECURITY.md)

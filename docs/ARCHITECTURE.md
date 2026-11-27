@@ -108,4 +108,9 @@ Future prompts will introduce modules incrementally onto this foundation:
 - **Widget Backend Engine, Customer AI Responder & Operational Channel** (`apps/api/app/services/widget_service.py`, `widget_ai_service.py`, `app/core/widget_tokens.py`, `SupportWidgetChannelAdapter`): Expiring HS256-signed visitor sessions (`WidgetVisitorSession`), anti-spoofing domain allowlist checks, non-restricted RAG grounding with customer-safe citations, human handoff + ticket creation (`Ticket(source="conversation")`), and Inbox delivery via `"support_widget"`.
 - **Widget Management Console** (`apps/web/src/app/app/settings/widget/page.tsx`, `apps/web/src/components/settings/widget-settings-view.tsx`): Live branding/appearance customization, public collection filter, business-hours linkage, domain allowlist editor, interactive preview, and copyable script snippet.
 
+## 10. Prompt 11 Enterprise Analytics & Reporting Modules (Implemented)
+
+- **Timezone-Aware Analytics Engine & Granular RBAC** (`apps/api/app/services/analytics_service.py`, `analytics_repository.py`, `apps/api/app/api/v1/analytics.py`): Implements `/api/v1/analytics/*` endpoints (`filters`, `overview`, `conversations`, `performance`, `sla`, `agents`, `tickets`, `ai`, `knowledge`, `export/{report}`) plus isolated platform telemetry (`GET /api/v1/platform/analytics`), organization-timezone windowing (`Today`, `Yesterday`, `7d`, `30d`, `90d`, `This month`, `Last month`, `Custom <= 366d`), honest unavailable/baseline-0 delta semantics, unassigned isolation, AI support vs `onboarding_test` separation, restricted knowledge ACL filtering, permission/filter-keyed Redis caching, and formula-safe CSV streaming exports.
+- **Enterprise Analytics Console** (`apps/web/src/app/app/analytics/page.tsx`, `apps/web/src/components/analytics/*`): Permission-aware tabbed executive workspace replacing planned placeholders for `Insights -> Analytics` and `Insights -> Reports`.
+
 

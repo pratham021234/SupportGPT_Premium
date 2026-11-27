@@ -73,6 +73,12 @@ class AIExecutionEvent(Base, TenantScopedMixin):
             "status",
             "created_at",
         ),
+        Index(
+            "ix_ai_execution_events_org_context_created",
+            "organization_id",
+            "source_context",
+            "created_at",
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)

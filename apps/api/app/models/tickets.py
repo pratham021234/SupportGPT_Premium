@@ -177,6 +177,8 @@ class Ticket(Base, TimestampMixin, TenantScopedMixin):
         ),
         Index("ix_tickets_org_customer_created", "organization_id", "customer_id", "created_at"),
         Index("ix_tickets_org_priority_status", "organization_id", "priority", "status"),
+        Index("ix_tickets_org_created", "organization_id", "created_at"),
+        Index("ix_tickets_org_resolved_at", "organization_id", "resolved_at"),
     )
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
@@ -459,6 +461,7 @@ class SlaExecutionRecord(Base, TimestampMixin, TenantScopedMixin):
         Index("ix_sla_exec_org_state_due", "organization_id", "state", "calculated_due_at"),
         Index("ix_sla_exec_state_warning", "state", "warning_at"),
         Index("ix_sla_exec_state_due", "state", "calculated_due_at"),
+        Index("ix_sla_exec_org_breached_at", "organization_id", "breached_at"),
     )
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
