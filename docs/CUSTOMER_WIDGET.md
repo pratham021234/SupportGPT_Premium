@@ -15,9 +15,10 @@ SupportGPT provides a production-oriented, multi-tenant embeddable customer supp
    - Renders the floating launcher button inside an isolated Shadow DOM (`#supportgpt-widget-root`) and mounts the chat experience inside a sandboxed `<iframe>` pointing to `/widget?widgetId=...&hostOrigin=...` so host website stylesheets never interfere with the widget UI.
    - Communicates `supportgpt:open`, `supportgpt:close`, and `supportgpt:resize` events via `window.postMessage` verified against `appOrigin`, and supports full-viewport mobile drawer layout below `640px`.
 
-2. **Public Frame Headers (`apps/web/next.config.ts`)**:
+2. **Public Frame & CORS Security (`apps/web/next.config.ts`, `apps/web/src/middleware.ts`, `apps/api/app/main.py`)**:
    - Application routes retain `X-Frame-Options: DENY`.
-   - `/widget` intentionally omits `X-Frame-Options: DENY` so approved customer websites can render the `/widget` iframe, while backend APIs enforce tenant-configured `allowed_domains` dynamically.
+   - `/widget` intentionally omits `X-Frame-Options: DENY`, while `apps/web/src/middleware.ts` validates `hostOrigin`/`Referer` against the backend allowlist and emits dynamic `Content-Security-Policy: frame-ancestors ...` (defaulting fail-closed to `'self'` when unauthorized) alongside client ancestor/referrer checks in `widget-frame-client.tsx`.
+   - `app/main.py` authorizes `"X-Widget-Session"` in `CORSMiddleware` and restricts cross-origin uncredentialed `Access-Control-Allow-Origin` on `/api/v1/widget/bootstrap/*` solely to domains approved by `WidgetService`.
 
 3. **Workspace Configuration Console (`/app/settings/widget`)**:
    - Backed by `GET /api/v1/settings/widget` and `PUT /api/v1/settings/widget`.
@@ -28,11 +29,12 @@ SupportGPT provides a production-oriented, multi-tenant embeddable customer supp
 ## 2. Anonymous Visitor Identity & Security Boundaries
 
 - **Signed Expiring Sessions (`WidgetVisitorSession` + `app/core/widget_tokens.py`)**:
-  - `POST /api/v1/widget/sessions` issues an HS256-signed JWT stored server-side by SHA-256 `token_hash` alongside `token_version`, `status`, `public_visitor_id`, masked IP prefix, and `expires_at` (`WIDGET_SESSION_EXPIRE_HOURS`).
-  - Returning browsers restore their session safely only when the signed token matches the active database record; expired, revoked, or tampered tokens return `401`.
+  - `POST /api/v1/widget/sessions` issues an HS256-signed JWT requiring `sub`, `org_id`, `widget_config_id`, `visitor_id`, `ver`, `type`, `iat`, `exp`, and `jti`, verified via constant-time `hmac.compare_digest` against stored SHA-256 `token_hash` alongside `token_version`, `status`, `public_visitor_id`, masked IP prefix, and `expires_at` (`WIDGET_SESSION_EXPIRE_HOURS`).
+  - Returning browsers restore their session safely only when the signed token matches the active database record (and optional `visitor_id`); explicit rotation (`POST /api/v1/widget/sessions/rotate` or `rotate=true`) bumps `token_version` and invalidates replay of superseded tokens (`401`).
+  - Both visitors (`POST /api/v1/widget/sessions/revoke`) and workspace admins (`POST /api/v1/settings/widget/sessions/{session_id}/revoke`) can revoke active visitor sessions server-side immediately, invalidating subsequent API requests and active SSE streams (`401`).
 - **Anti-Spoofing Domain Allowlist (`WidgetService._enforce_allowed_domain`)**:
-  - Validates exact hostnames (`example.com`, `localhost:3000`) and bounded single-prefix subdomain wildcards (`*.example.com`). Rejects global wildcards (`*`) and URL/path smuggling.
-  - Rejects disallowed external `Origin` headers even when `origin` query params or `host_origin` fields try to spoof an allowed domain.
+  - Validates exact hostnames (`example.com`, `localhost:3000`) and bounded single-prefix subdomain wildcards (`*.example.com`). Rejects global wildcards (`*`), URL/scheme smuggling (`javascript://`), opaque `"Origin: null"` sandbox frames, and URL/path injection.
+  - Rejects disallowed external `Origin` and `Referer` headers even when query/body `host_origin` parameters attempt to spoof an allowed domain.
 - **No Conversation Enumeration or Internal Leakage**:
   - Widget conversations use channel `support_widget` and bind strictly to the visitor's session (`widget_session_id` + `public_visitor_id`). Another visitor—even within the same organization or submitting the same email—cannot list, read, post to, escalate, or stream another visitor's conversations (`404`).
   - Internal agent notes (`visibility == "internal"`), internal chunk UUIDs, similarity scores, and agent emails/credentials are never exposed to widget endpoints, AI prompts, or visitor SSE frames.

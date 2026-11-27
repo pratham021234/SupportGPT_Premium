@@ -156,12 +156,14 @@ class WidgetRepository:
         conv: Conversation,
         session: WidgetVisitorSession,
     ) -> bool:
+        if session.customer_id is not None and conv.customer_id != session.customer_id:
+            return False
         meta: dict[str, Any] = dict(conv.custom_metadata or {})
+        meta_widget_id = meta.get("widget_config_id")
+        if meta_widget_id and meta_widget_id != str(session.widget_config_id):
+            return False
         meta_session = meta.get("widget_session_id")
-        if meta_session == str(session.id):
-            return True
-        meta_visitor = meta.get("public_visitor_id")
-        return bool(meta_visitor and meta_visitor == session.public_visitor_id)
+        return meta_session == str(session.id)
 
     async def list_visitor_conversations(
         self,

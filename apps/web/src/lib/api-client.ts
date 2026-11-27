@@ -2418,6 +2418,38 @@ export function initWidgetSession(
   });
 }
 
+export function rotateWidgetSession(
+  sessionToken: string,
+  hostOrigin?: string | null,
+): Promise<WidgetSessionResponse> {
+  const qs = new URLSearchParams();
+  if (hostOrigin) {
+    qs.set("host_origin", hostOrigin);
+  }
+  const q = qs.toString();
+  return widgetPublicFetch<WidgetSessionResponse>(
+    `/api/v1/widget/sessions/rotate${q ? `?${q}` : ""}`,
+    { method: "POST", sessionToken },
+  );
+}
+
+export function revokeWidgetSession(
+  sessionToken: string,
+  hostOrigin?: string | null,
+): Promise<{ session_id: string; visitor_id: string; status: string; revoked_at: string }> {
+  const qs = new URLSearchParams();
+  if (hostOrigin) {
+    qs.set("host_origin", hostOrigin);
+  }
+  const q = qs.toString();
+  return widgetPublicFetch<{
+    session_id: string;
+    visitor_id: string;
+    status: string;
+    revoked_at: string;
+  }>(`/api/v1/widget/sessions/revoke${q ? `?${q}` : ""}`, { method: "POST", sessionToken });
+}
+
 export function fetchWidgetConversations(
   sessionToken: string,
   hostOrigin?: string | null,
@@ -2634,6 +2666,8 @@ export const apiClient = {
   updateAdminWidgetSettings,
   bootstrapPublicWidget,
   initWidgetSession,
+  rotateWidgetSession,
+  revokeWidgetSession,
   fetchWidgetConversations,
   startWidgetConversation,
   fetchWidgetConversation,

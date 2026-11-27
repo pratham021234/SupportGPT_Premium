@@ -30,6 +30,7 @@ from app.schemas.widget import (
     WidgetSendMessageResponse,
     WidgetSessionInitRequest,
     WidgetSessionResponse,
+    WidgetSessionRevokeResponse,
     WidgetStartConversationRequest,
     WidgetTicketResponse,
 )
@@ -109,6 +110,27 @@ async def update_widget_settings(
     )
 
 
+@router.post(
+    "/settings/widget/sessions/{session_id}/revoke",
+    response_model=WidgetSessionRevokeResponse,
+    dependencies=[Depends(enforce_csrf_protection)],
+    summary="Revoke a tenant widget visitor session immediately",
+)
+async def admin_revoke_widget_session(
+    session_id: UUID,
+    request: Request,
+    auth_ctx: AuthenticatedContext = Depends(get_current_auth),
+    settings: Settings = Depends(get_settings),
+    db: AsyncSession = Depends(get_db),
+) -> WidgetSessionRevokeResponse:
+    tenant = _require_tenant(auth_ctx)
+    return await WidgetService(db, settings).admin_revoke_visitor_session(
+        tenant=tenant,
+        session_id=session_id,
+        request_id=request.headers.get("x-request-id"),
+    )
+
+
 # ---------------------------------------------------------------------------
 # Public Customer Widget Runtime APIs
 # ---------------------------------------------------------------------------
@@ -151,6 +173,46 @@ async def init_widget_session(
         header_referer=request.headers.get("referer"),
         client_ip=_extract_client_ip(request),
         user_agent=request.headers.get("user-agent"),
+    )
+
+
+@router.post(
+    "/widget/sessions/rotate",
+    response_model=WidgetSessionResponse,
+    summary="Rotate the active visitor session token and invalidate the prior token",
+)
+async def rotate_widget_session(
+    request: Request,
+    host_origin: str | None = Query(default=None, max_length=512),
+    session_token: str | None = Header(default=None, alias="X-Widget-Session"),
+    settings: Settings = Depends(get_settings),
+    db: AsyncSession = Depends(get_db),
+) -> WidgetSessionResponse:
+    return await WidgetService(db, settings).rotate_visitor_session(
+        session_token=session_token,
+        header_origin=request.headers.get("origin"),
+        header_referer=request.headers.get("referer"),
+        host_origin=host_origin,
+    )
+
+
+@router.post(
+    "/widget/sessions/revoke",
+    response_model=WidgetSessionRevokeResponse,
+    summary="Revoke the active visitor session immediately on the server",
+)
+async def revoke_widget_session(
+    request: Request,
+    host_origin: str | None = Query(default=None, max_length=512),
+    session_token: str | None = Header(default=None, alias="X-Widget-Session"),
+    settings: Settings = Depends(get_settings),
+    db: AsyncSession = Depends(get_db),
+) -> WidgetSessionRevokeResponse:
+    return await WidgetService(db, settings).revoke_visitor_session(
+        session_token=session_token,
+        header_origin=request.headers.get("origin"),
+        header_referer=request.headers.get("referer"),
+        host_origin=host_origin,
     )
 
 

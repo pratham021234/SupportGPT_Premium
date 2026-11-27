@@ -15,6 +15,13 @@ const nextConfig: NextConfig = {
         ],
       },
       {
+        source: "/widget",
+        headers: [
+          { key: "X-Content-Type-Options", value: "nosniff" },
+          { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+        ],
+      },
+      {
         source: "/widget/:path*",
         headers: [
           { key: "X-Content-Type-Options", value: "nosniff" },

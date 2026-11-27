@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hmac
 import secrets
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -50,6 +51,7 @@ from app.schemas.widget import (
     WidgetSendMessageResponse,
     WidgetSessionInitRequest,
     WidgetSessionResponse,
+    WidgetSessionRevokeResponse,
     WidgetStartConversationRequest,
     WidgetTicketResponse,
     WidgetVisitorProfile,
@@ -75,14 +77,24 @@ def _extract_host_with_port(raw_url_or_host: str | None) -> tuple[str | None, st
     if not raw_url_or_host:
         return None, None
     cleaned = raw_url_or_host.strip().lower()
-    if not cleaned or cleaned == "null":
+    if not cleaned or cleaned == "null" or any(ch.isspace() for ch in cleaned):
         return None, None
-    parsed = urlsplit(cleaned if "://" in cleaned else f"https://{cleaned}")
+    if "://" in cleaned:
+        parsed = urlsplit(cleaned)
+        if parsed.scheme not in {"http", "https"}:
+            return None, None
+    else:
+        if "/" in cleaned or "?" in cleaned or "#" in cleaned:
+            return None, None
+        parsed = urlsplit(f"https://{cleaned}")
     netloc = (parsed.netloc or "").strip().lower()
     if not netloc or "@" in netloc:
         return None, None
-    bare = (parsed.hostname or "").strip().lower() or None
-    return netloc, bare
+    bare = (parsed.hostname or "").strip().rstrip(".").lower() or None
+    if bare is None:
+        return None, None
+    norm_netloc = f"{bare}:{parsed.port}" if parsed.port else bare
+    return norm_netloc, bare
 
 
 def _origin_matches_rule(*, netloc: str, bare_host: str, rule: str) -> bool:
@@ -452,6 +464,14 @@ class WidgetService:
         if not rules:
             return exp_bare or hdr_bare or ref_bare
 
+        # Never accept opaque sandboxed frames ("Origin: null") when domain rules are active
+        if header_origin is not None and header_origin.strip().lower() == "null":
+            raise AppError(
+                "Opaque sandboxed origins are not authorized for this widget.",
+                code="domain_not_allowed",
+                status_code=403,
+            )
+
         # Collect trusted SupportGPT app frame origins allowed to relay host_origin
         app_origins: set[str] = set()
         for raw_app_origin in (
@@ -464,23 +484,26 @@ class WidgetService:
             if app_bare:
                 app_origins.add(app_bare)
 
-        # If browser sends an external HTTP Origin not allowed on its own and not the SupportGPT
-        # hosted widget frame, reject even if request payload/query tries to spoof host_origin.
-        if (
-            hdr_netloc
-            and hdr_bare
-            and hdr_netloc not in app_origins
-            and hdr_bare not in app_origins
-            and not any(
-                _origin_matches_rule(netloc=hdr_netloc, bare_host=hdr_bare, rule=rule)
-                for rule in rules
-            )
-        ):
-            raise AppError(
-                "This support widget is not authorized to load from this origin.",
-                code="domain_not_allowed",
-                status_code=403,
-            )
+        # If browser sends an external Origin or Referer not allowed on its own and not the
+        # SupportGPT hosted widget frame, reject even if payload/query tries to spoof host_origin.
+        for candidate_netloc, candidate_bare in ((hdr_netloc, hdr_bare), (ref_netloc, ref_bare)):
+            if (
+                candidate_netloc
+                and candidate_bare
+                and candidate_netloc not in app_origins
+                and candidate_bare not in app_origins
+                and not any(
+                    _origin_matches_rule(
+                        netloc=candidate_netloc, bare_host=candidate_bare, rule=rule
+                    )
+                    for rule in rules
+                )
+            ):
+                raise AppError(
+                    "This support widget is not authorized to load from this origin.",
+                    code="domain_not_allowed",
+                    status_code=403,
+                )
 
         resolved_netloc = exp_netloc or hdr_netloc or ref_netloc
         resolved_bare = exp_bare or hdr_bare or ref_bare
@@ -564,7 +587,9 @@ class WidgetService:
             or visitor_session.token_version != claims.token_version
             or visitor_session.status != "active"
             or visitor_session.revoked_at is not None
-            or visitor_session.token_hash != hash_token(session_token.strip())
+            or not hmac.compare_digest(
+                visitor_session.token_hash, hash_token(session_token.strip())
+            )
         ):
             raise AppError(
                 "Invalid or revoked widget visitor session.",
@@ -759,13 +784,17 @@ class WidgetService:
         )
 
         now = datetime.now(UTC)
-        # Restore session only when signed JWT matches active DB state and hash
+        # Restore session only when signed JWT matches active DB state, hash & optional visitor_id
         if payload.session_token:
             claims = decode_widget_session_token(payload.session_token, self._settings)
             if (
                 claims is not None
                 and claims.organization_id == widget.organization_id
                 and claims.widget_config_id == widget.id
+                and (
+                    payload.visitor_id is None
+                    or payload.visitor_id.strip() == claims.public_visitor_id
+                )
             ):
                 existing = await self._repo.get_visitor_session(
                     organization_id=widget.organization_id,
@@ -776,7 +805,9 @@ class WidgetService:
                     and existing.status == "active"
                     and existing.revoked_at is None
                     and existing.token_version == claims.token_version
-                    and existing.token_hash == hash_token(payload.session_token.strip())
+                    and hmac.compare_digest(
+                        existing.token_hash, hash_token(payload.session_token.strip())
+                    )
                     and ensure_utc(existing.expires_at) > now
                 ):
                     await self._ensure_visitor_customer(
@@ -791,11 +822,29 @@ class WidgetService:
                         now=now,
                         origin_domain=origin_domain,
                     )
+                    returned_token = payload.session_token.strip()
+                    returned_exp = ensure_utc(existing.expires_at)
+                    if payload.rotate:
+                        existing.token_version += 1
+                        new_jti = secrets.token_hex(16)
+                        next_exp = now + timedelta(hours=self._settings.WIDGET_SESSION_EXPIRE_HOURS)
+                        returned_token, returned_exp, new_hash = create_widget_session_token(
+                            session_id=existing.id,
+                            organization_id=widget.organization_id,
+                            widget_config_id=widget.id,
+                            public_visitor_id=existing.public_visitor_id,
+                            token_version=existing.token_version,
+                            jti=new_jti,
+                            settings=self._settings,
+                            expires_at=next_exp,
+                        )
+                        existing.token_hash = new_hash
+                        existing.expires_at = returned_exp
                     await self._session.commit()
                     return WidgetSessionResponse(
-                        session_token=payload.session_token.strip(),
+                        session_token=returned_token,
                         visitor_id=existing.public_visitor_id,
-                        expires_at=ensure_utc(existing.expires_at),
+                        expires_at=returned_exp,
                         restored=True,
                         visitor=WidgetVisitorProfile(
                             visitor_id=existing.public_visitor_id,
@@ -1374,6 +1423,12 @@ class WidgetService:
             header_referer=header_referer,
             host_origin=payload.host_origin,
         )
+        await widget_message_rate_limiter.enforce(
+            key=f"widget_msg:{widget.organization_id}:{visitor_session.id}",
+            max_requests=self._settings.WIDGET_MESSAGE_RATE_LIMIT_MAX_REQUESTS,
+            window_seconds=self._settings.WIDGET_MESSAGE_RATE_LIMIT_WINDOW_SECONDS,
+            allow_memory_fallback=True,
+        )
         if not widget.human_handoff_enabled:
             raise AppError(
                 "Human agent handoff is disabled for this support widget.",
@@ -1516,6 +1571,12 @@ class WidgetService:
             header_referer=header_referer,
             host_origin=payload.host_origin,
         )
+        await widget_message_rate_limiter.enforce(
+            key=f"widget_msg:{widget.organization_id}:{visitor_session.id}",
+            max_requests=self._settings.WIDGET_MESSAGE_RATE_LIMIT_MAX_REQUESTS,
+            window_seconds=self._settings.WIDGET_MESSAGE_RATE_LIMIT_WINDOW_SECONDS,
+            allow_memory_fallback=True,
+        )
         if not widget.ticket_escalation_enabled:
             raise AppError(
                 "Support ticket creation is disabled for this widget.",
@@ -1546,29 +1607,49 @@ class WidgetService:
             conversation_id=conv.id,
         )
         if existing_ticket is not None:
-            seq = await self._inbox_repo.next_message_sequence(conv.id)
-            notice = (
-                f"Support ticket {existing_ticket.reference_code} is already tracking this inquiry."
-            )
-            sys_msg = ConversationMessage(
+            public_msgs = await self._repo.list_public_messages_for_visitor(
                 organization_id=widget.organization_id,
                 conversation_id=conv.id,
-                message_sequence=seq,
-                sender_type="system",
-                body=notice,
-                content_format="plain_text",
-                visibility="public",
-                delivery_status="delivered",
-                message_metadata={"ticket_reference_code": existing_ticket.reference_code},
+                limit=100,
             )
-            self._session.add(sys_msg)
-            await self._session.commit()
+            existing_notice = next(
+                (
+                    m
+                    for m in reversed(public_msgs)
+                    if m.sender_type == "system"
+                    and (m.message_metadata or {}).get("ticket_reference_code")
+                    == existing_ticket.reference_code
+                ),
+                None,
+            )
+            if existing_notice is None:
+                seq = await self._inbox_repo.next_message_sequence(conv.id)
+                notice = (
+                    f"Support ticket {existing_ticket.reference_code} "
+                    "is already tracking this inquiry."
+                )
+                existing_notice = ConversationMessage(
+                    organization_id=widget.organization_id,
+                    conversation_id=conv.id,
+                    message_sequence=seq,
+                    sender_type="system",
+                    body=notice,
+                    content_format="plain_text",
+                    visibility="public",
+                    delivery_status="delivered",
+                    message_metadata={"ticket_reference_code": existing_ticket.reference_code},
+                )
+                self._session.add(existing_notice)
+                await self._session.commit()
             return WidgetTicketResponse(
                 ticket_reference_code=existing_ticket.reference_code,
                 subject=existing_ticket.subject,
                 status=existing_ticket.status,
                 message=self._hydrate_visitor_message(
-                    sys_msg, widget=widget, visitor_session=visitor_session, agent_names={}
+                    existing_notice,
+                    widget=widget,
+                    visitor_session=visitor_session,
+                    agent_names={},
                 ),
             )
 
@@ -1764,4 +1845,120 @@ class WidgetService:
             visitor_session=visitor_session,
             conv=conv,
             include_messages=True,
+        )
+
+    async def rotate_visitor_session(
+        self,
+        *,
+        session_token: str | None,
+        header_origin: str | None,
+        header_referer: str | None,
+        host_origin: str | None = None,
+    ) -> WidgetSessionResponse:
+        """Issue a rotated token and invalidate replay of the superseded token."""
+        widget, visitor_session = await self.verify_visitor_session_token(
+            session_token=session_token,
+            header_origin=header_origin,
+            header_referer=header_referer,
+            host_origin=host_origin,
+        )
+        now = datetime.now(UTC)
+        visitor_session.token_version += 1
+        visitor_session.last_seen_at = now
+        next_exp = now + timedelta(hours=self._settings.WIDGET_SESSION_EXPIRE_HOURS)
+        new_jti = secrets.token_hex(16)
+        new_token, resolved_exp, new_hash = create_widget_session_token(
+            session_id=visitor_session.id,
+            organization_id=widget.organization_id,
+            widget_config_id=widget.id,
+            public_visitor_id=visitor_session.public_visitor_id,
+            token_version=visitor_session.token_version,
+            jti=new_jti,
+            settings=self._settings,
+            expires_at=next_exp,
+        )
+        visitor_session.token_hash = new_hash
+        visitor_session.expires_at = resolved_exp
+        await self._session.commit()
+        return WidgetSessionResponse(
+            session_token=new_token,
+            visitor_id=visitor_session.public_visitor_id,
+            expires_at=resolved_exp,
+            restored=True,
+            visitor=WidgetVisitorProfile(
+                visitor_id=visitor_session.public_visitor_id,
+                name=visitor_session.visitor_name,
+                email=visitor_session.visitor_email,
+            ),
+            active_conversation_id=visitor_session.last_conversation_id,
+        )
+
+    async def revoke_visitor_session(
+        self,
+        *,
+        session_token: str | None,
+        header_origin: str | None,
+        header_referer: str | None,
+        host_origin: str | None = None,
+    ) -> WidgetSessionRevokeResponse:
+        """Invalidate the active visitor session server-side immediately."""
+        _, visitor_session = await self.verify_visitor_session_token(
+            session_token=session_token,
+            header_origin=header_origin,
+            header_referer=header_referer,
+            host_origin=host_origin,
+        )
+        now = datetime.now(UTC)
+        visitor_session.status = "revoked"
+        visitor_session.revoked_at = now
+        visitor_session.token_version += 1
+        visitor_session.token_hash = hash_token(secrets.token_hex(32))
+        await self._session.commit()
+        return WidgetSessionRevokeResponse(
+            session_id=visitor_session.id,
+            visitor_id=visitor_session.public_visitor_id,
+            status="revoked",
+            revoked_at=now,
+        )
+
+    async def admin_revoke_visitor_session(
+        self,
+        *,
+        tenant: TenantContext,
+        session_id: UUID,
+        request_id: str | None = None,
+    ) -> WidgetSessionRevokeResponse:
+        """Allow workspace admins to revoke any tenant visitor session immediately."""
+        if not self._authz.has_any_permission(
+            tenant.permissions, ("widget.manage", "organization.settings.manage")
+        ):
+            raise AuthorizationError("Missing permission widget.manage to revoke sessions.")
+
+        visitor_session = await self._repo.get_visitor_session(
+            organization_id=tenant.organization_id,
+            session_id=session_id,
+        )
+        if visitor_session is None:
+            raise NotFoundError("Visitor session not found.", code="widget_session_not_found")
+
+        now = datetime.now(UTC)
+        visitor_session.status = "revoked"
+        visitor_session.revoked_at = now
+        visitor_session.token_version += 1
+        visitor_session.token_hash = hash_token(secrets.token_hex(32))
+        self._onb_repo.add_audit_event(
+            organization_id=tenant.organization_id,
+            actor_user_id=tenant.actor_id,
+            action="widget.session.revoked",
+            target_type="widget_visitor_session",
+            target_id=visitor_session.id,
+            request_id=request_id,
+            event_metadata={"public_visitor_id": visitor_session.public_visitor_id},
+        )
+        await self._session.commit()
+        return WidgetSessionRevokeResponse(
+            session_id=visitor_session.id,
+            visitor_id=visitor_session.public_visitor_id,
+            status="revoked",
+            revoked_at=now,
         )

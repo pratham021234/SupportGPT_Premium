@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { WidgetSettingsView } from "@/components/settings/widget-settings-view";
 import { EmbedWidgetApp } from "@/components/widget/embed-widget-app";
+import { WidgetFrameClient } from "@/components/widget/widget-frame-client";
 import * as apiClientMod from "@/lib/api-client";
 import * as authProvider from "@/providers/auth-provider";
 import type { UserProfile } from "@/types/auth";
@@ -12,6 +13,12 @@ import type {
   WidgetConversationItem,
   WidgetPublicBootstrap,
 } from "@/types/widget";
+
+vi.mock("next/navigation", () => ({
+  useSearchParams: () => new URLSearchParams(mockSearchParamsValue),
+}));
+
+let mockSearchParamsValue = "";
 
 const BASE_BOOTSTRAP: WidgetPublicBootstrap = {
   widget_id: "wgt_acme_public",
@@ -369,5 +376,61 @@ describe("Customer Support Widget UI & Settings Console", () => {
     expect(
       await screen.findByText(/Widget settings saved and live embed runtime updated/i),
     ).toBeInTheDocument();
+  });
+
+  it("blocks invalid hostOrigin framing attempts and never sends wildcard postMessage '*'", async () => {
+    const user = userEvent.setup();
+    const origParent = window.parent;
+    const origReferrerDescriptor = Object.getOwnPropertyDescriptor(document, "referrer");
+    const postMessageSpy = vi.fn();
+
+    Object.defineProperty(window, "parent", {
+      configurable: true,
+      value: { postMessage: postMessageSpy },
+    });
+    Object.defineProperty(document, "referrer", {
+      configurable: true,
+      value: "https://evil-frame.example/attack.html",
+    });
+
+    try {
+      mockSearchParamsValue = "widgetId=wgt_acme_public&hostOrigin=https%3A%2F%2Fhelp.acme.example";
+      const frameRender = render(<WidgetFrameClient />);
+      expect(await screen.findByText("Embed Origin Verification Failed")).toBeInTheDocument();
+      frameRender.unmount();
+
+      // When EmbedWidgetApp receives null hostOrigin, close MUST NOT call postMessage(..., "*")
+      vi.spyOn(apiClientMod, "bootstrapPublicWidget").mockResolvedValue(BASE_BOOTSTRAP);
+      vi.spyOn(apiClientMod, "initWidgetSession").mockResolvedValue({
+        session_token: "signed-visitor-jwt",
+        visitor_id: "vis_test_2",
+        expires_at: "2026-12-04T12:00:00Z",
+        restored: false,
+        visitor: { visitor_id: "vis_test_2", name: null, email: null },
+        active_conversation_id: null,
+      });
+      vi.spyOn(apiClientMod, "fetchWidgetConversations").mockResolvedValue({ items: [] });
+
+      const unverifiedRender = render(
+        <EmbedWidgetApp widgetId="wgt_acme_public" hostOrigin={null} />,
+      );
+      await user.click(await screen.findByRole("button", { name: /Close support widget/i }));
+      expect(postMessageSpy).not.toHaveBeenCalled();
+      unverifiedRender.unmount();
+
+      // With validated hostOrigin, postMessage targets exact hostOrigin instead of '*'
+      render(<EmbedWidgetApp widgetId="wgt_acme_public" hostOrigin="https://help.acme.example" />);
+      await user.click(await screen.findByRole("button", { name: /Close support widget/i }));
+      expect(postMessageSpy).toHaveBeenCalledWith(
+        { type: "supportgpt:close" },
+        "https://help.acme.example",
+      );
+    } finally {
+      Object.defineProperty(window, "parent", { configurable: true, value: origParent });
+      if (origReferrerDescriptor) {
+        Object.defineProperty(document, "referrer", origReferrerDescriptor);
+      }
+      mockSearchParamsValue = "";
+    }
   });
 });

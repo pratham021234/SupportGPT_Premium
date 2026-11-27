@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import json
 from collections.abc import AsyncIterator, Sequence
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -1268,3 +1270,297 @@ async def test_widget_business_hours_offline_state_and_rate_limiting(
         assert ok.status_code == 200
     blocked = await pub.post("/api/v1/widget/sessions", json={"widget_id": wkey})
     assert blocked.status_code == 429
+
+
+def _encode_jwt_segment(payload: dict[str, Any]) -> str:
+    raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+
+@pytest.mark.asyncio
+async def test_widget_audit_session_revocation_token_rotation_replay_and_spoofing(
+    widget_env: dict[str, Any],
+) -> None:
+    owner = await _register_owner(
+        widget_env,
+        email="owner-rot@example.com",
+        full_name="Owner Rotate",
+        org_name="Rotate Org",
+    )
+    agent = await _invite_and_login_member(
+        widget_env,
+        owner,
+        email="agent-rot@example.com",
+        full_name="Agent Rotate",
+        role_slug="support_agent",
+    )
+    other_owner = await _register_owner(
+        widget_env,
+        email="other-rot@example.com",
+        full_name="Other Owner",
+        org_name="Other Rotate Org",
+    )
+    org_id = owner["organization_id"]
+    c_owner: AsyncClient = owner["client"]
+    c_agent: AsyncClient = agent["client"]
+    c_other: AsyncClient = other_owner["client"]
+
+    cfg = (
+        await c_owner.get("/api/v1/settings/widget", headers={"X-Organization-Id": org_id})
+    ).json()
+    wkey = cfg["widget"]["public_widget_key"]
+
+    pub: AsyncClient = widget_env["new_client"]()
+    s1 = (
+        await pub.post(
+            "/api/v1/widget/sessions",
+            json={"widget_id": wkey, "visitor_name": "Token Tester"},
+        )
+    ).json()
+    token_1 = s1["session_token"]
+    vis_1 = s1["visitor_id"]
+
+    conv_res = await pub.post(
+        "/api/v1/widget/conversations",
+        json={"message": "Audit session lock check"},
+        headers={"X-Widget-Session": token_1},
+    )
+    assert conv_res.status_code == 201
+    conv_id = conv_res.json()["conversation"]["id"]
+
+    # 1. Supplying visitor_id alone (no signed token) NEVER restores S1
+    no_tok = (
+        await pub.post(
+            "/api/v1/widget/sessions",
+            json={"widget_id": wkey, "visitor_id": vis_1},
+        )
+    ).json()
+    assert no_tok["restored"] is False
+    assert no_tok["visitor_id"] != vis_1
+
+    # 2. Supplying mismatched visitor_id alongside S1's token refuses silent restore of S1
+    mismatch = (
+        await pub.post(
+            "/api/v1/widget/sessions",
+            json={"widget_id": wkey, "visitor_id": "vis_spoofed_other", "session_token": token_1},
+        )
+    ).json()
+    assert mismatch["restored"] is False
+    assert mismatch["visitor_id"] != vis_1
+
+    # 3. Unsigned alg=none, payload-tampered, and 'ver'-stripped tokens are rejected (401)
+    header_none = _encode_jwt_segment({"alg": "none", "typ": "JWT"})
+    payload_raw = token_1.split(".")[1]
+    padded = payload_raw + "=" * (-len(payload_raw) % 4)
+    decoded_claims = json.loads(base64.urlsafe_b64decode(padded))
+    unsigned_tok = f"{header_none}.{payload_raw}."
+    assert (
+        await pub.get("/api/v1/widget/conversations", headers={"X-Widget-Session": unsigned_tok})
+    ).status_code == 401
+
+    stripped_ver_claims = dict(decoded_claims)
+    stripped_ver_claims.pop("ver", None)
+    tok_parts = token_1.split(".")
+    stripped_tok = f"{tok_parts[0]}.{_encode_jwt_segment(stripped_ver_claims)}.{tok_parts[2]}"
+    assert (
+        await pub.get("/api/v1/widget/conversations", headers={"X-Widget-Session": stripped_tok})
+    ).status_code == 401
+
+    # 4. Token rotation invalidates replay of superseded tokens cleanly
+    rot_res = await pub.post(
+        "/api/v1/widget/sessions/rotate",
+        headers={"X-Widget-Session": token_1},
+    )
+    assert rot_res.status_code == 200
+    token_2 = rot_res.json()["session_token"]
+    assert token_2 != token_1
+    assert rot_res.json()["visitor_id"] == vis_1
+
+    # Replay of token_1 MUST fail 401, while token_2 continues reading conv_1
+    assert (
+        await pub.get(
+            f"/api/v1/widget/conversations/{conv_id}",
+            headers={"X-Widget-Session": token_1},
+        )
+    ).status_code == 401
+    assert (
+        await pub.get(
+            f"/api/v1/widget/conversations/{conv_id}",
+            headers={"X-Widget-Session": token_2},
+        )
+    ).status_code == 200
+
+    # Rotation via POST /widget/sessions { rotate: true } also invalidates token_2
+    rot2_res = await pub.post(
+        "/api/v1/widget/sessions",
+        json={"widget_id": wkey, "session_token": token_2, "rotate": True},
+    )
+    assert rot2_res.status_code == 200
+    token_3 = rot2_res.json()["session_token"]
+    assert token_3 != token_2
+    assert (
+        await pub.get("/api/v1/widget/conversations", headers={"X-Widget-Session": token_2})
+    ).status_code == 401
+
+    # 5. Visitor-initiated revocation invalidates session server-side immediately
+    rev_res = await pub.post(
+        "/api/v1/widget/sessions/revoke",
+        headers={"X-Widget-Session": token_3},
+    )
+    assert rev_res.status_code == 200
+    assert rev_res.json()["status"] == "revoked"
+    assert (
+        await pub.get(
+            f"/api/v1/widget/conversations/{conv_id}",
+            headers={"X-Widget-Session": token_3},
+        )
+    ).status_code == 401
+    assert (
+        await pub.get(
+            f"/api/v1/widget/conversations/{conv_id}/events",
+            headers={"X-Widget-Session": token_3},
+        )
+    ).status_code == 401
+    # Cannot restore revoked token
+    post_rev_restore = (
+        await pub.post(
+            "/api/v1/widget/sessions",
+            json={"widget_id": wkey, "session_token": token_3},
+        )
+    ).json()
+    assert post_rev_restore["restored"] is False
+
+    # 6. Admin revocation enforces RBAC + tenant boundaries and revokes target session
+    s2 = (await pub.post("/api/v1/widget/sessions", json={"widget_id": wkey})).json()
+    token_s2 = s2["session_token"]
+    async with widget_env["session_factory"]() as db:
+        sess_row = await db.scalar(
+            select(WidgetVisitorSession).where(
+                WidgetVisitorSession.public_visitor_id == s2["visitor_id"]
+            )
+        )
+        assert sess_row is not None
+        target_session_id = str(sess_row.id)
+
+    assert (
+        await c_agent.post(
+            f"/api/v1/settings/widget/sessions/{target_session_id}/revoke",
+            headers=_csrf_headers(c_agent, org_id=org_id),
+        )
+    ).status_code == 403
+    assert (
+        await c_other.post(
+            f"/api/v1/settings/widget/sessions/{target_session_id}/revoke",
+            headers=_csrf_headers(c_other, org_id=other_owner["organization_id"]),
+        )
+    ).status_code == 404
+
+    adm_rev = await c_owner.post(
+        f"/api/v1/settings/widget/sessions/{target_session_id}/revoke",
+        headers=_csrf_headers(c_owner, org_id=org_id),
+    )
+    assert adm_rev.status_code == 200
+    assert (
+        await pub.get("/api/v1/widget/conversations", headers={"X-Widget-Session": token_s2})
+    ).status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_widget_audit_cors_preflight_referer_spoofing_and_scheme_smuggling(
+    widget_env: dict[str, Any],
+) -> None:
+    owner = await _register_owner(
+        widget_env,
+        email="owner-cors@example.com",
+        full_name="Owner CORS",
+        org_name="CORS Org",
+    )
+    org_id = owner["organization_id"]
+    c_owner: AsyncClient = owner["client"]
+    pub: AsyncClient = widget_env["new_client"]()
+
+    cfg = (
+        await c_owner.get("/api/v1/settings/widget", headers={"X-Organization-Id": org_id})
+    ).json()
+    wkey = cfg["widget"]["public_widget_key"]
+
+    upd = await c_owner.put(
+        "/api/v1/settings/widget",
+        json=_update_payload(
+            cfg,
+            allowed_domains=["help.acme.example", "*.docs.acme.example", "localhost:3000"],
+        ),
+        headers=_csrf_headers(c_owner, org_id=org_id),
+    )
+    assert upd.status_code == 200
+
+    # 1. Script bootstrap OPTIONS + GET emit uncredentialed CORS only if approved
+    pre = await pub.options(
+        f"/api/v1/widget/bootstrap/{wkey}",
+        headers={
+            "Origin": "https://help.acme.example",
+            "Access-Control-Request-Method": "GET",
+        },
+    )
+    assert pre.status_code == 204
+    assert pre.headers.get("access-control-allow-origin") == "https://help.acme.example"
+    assert "access-control-allow-credentials" not in {k.lower() for k in pre.headers}
+
+    boot_ok = await pub.get(
+        f"/api/v1/widget/bootstrap/{wkey}?origin=https://help.acme.example",
+        headers={"Origin": "https://help.acme.example"},
+    )
+    assert boot_ok.status_code == 200
+    assert boot_ok.headers.get("access-control-allow-origin") == "https://help.acme.example"
+    assert "access-control-allow-credentials" not in {k.lower() for k in boot_ok.headers}
+
+    # Disallowed Origin does NOT receive Access-Control-Allow-Origin and fails 403
+    boot_bad = await pub.get(
+        f"/api/v1/widget/bootstrap/{wkey}?origin=https://evil.example",
+        headers={"Origin": "https://evil.example"},
+    )
+    assert boot_bad.status_code == 403
+    assert boot_bad.headers.get("access-control-allow-origin") is None
+
+    # 2. CORSMiddleware allows X-Widget-Session on preflight for hosted app origin
+    sess_pre = await pub.options(
+        "/api/v1/widget/conversations",
+        headers={
+            "Origin": ORIGIN_HEADER,
+            "Access-Control-Request-Method": "GET",
+            "Access-Control-Request-Headers": "X-Widget-Session",
+        },
+    )
+    assert sess_pre.status_code == 200
+    allowed_hdrs = sess_pre.headers.get("access-control-allow-headers", "").lower()
+    assert "x-widget-session" in allowed_hdrs
+
+    # 3. Reject opaque 'Origin: null' sandboxed iframe bypass & mismatched Referer spoofing
+    assert (
+        await pub.get(
+            f"/api/v1/widget/bootstrap/{wkey}?origin=https://help.acme.example",
+            headers={"Origin": "null"},
+        )
+    ).status_code == 403
+    assert (
+        await pub.get(
+            f"/api/v1/widget/bootstrap/{wkey}?origin=https://help.acme.example",
+            headers={"Referer": "https://evil.example/embed.html"},
+        )
+    ).status_code == 403
+
+    # 4. Reject javascript: URI scheme smuggling, accept trailing DNS dot, enforce port pinning
+    assert (
+        await pub.get(
+            f"/api/v1/widget/bootstrap/{wkey}?origin=javascript://help.acme.example/%0aalert(1)"
+        )
+    ).status_code == 403
+    assert (
+        await pub.get(f"/api/v1/widget/bootstrap/{wkey}?origin=https://help.acme.example.")
+    ).status_code == 200
+    assert (
+        await pub.get(f"/api/v1/widget/bootstrap/{wkey}?origin=http://localhost:3000")
+    ).status_code == 200
+    assert (
+        await pub.get(f"/api/v1/widget/bootstrap/{wkey}?origin=http://localhost:9999")
+    ).status_code == 403

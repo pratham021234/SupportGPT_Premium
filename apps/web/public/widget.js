@@ -27,19 +27,36 @@
     return;
   }
 
-  var appOrigin;
-  try {
-    appOrigin =
-      (scriptEl.getAttribute("data-app-origin") || "").trim() ||
-      new URL(scriptEl.src, window.location.href).origin;
-  } catch (_) {
-    appOrigin = window.location.origin;
+  function sanitizeOrigin(rawUrl, fallbackOrigin) {
+    try {
+      var parsed = new URL((rawUrl || "").trim(), window.location.href);
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+        return parsed.origin;
+      }
+    } catch (_) {
+      // Ignore malformed origin overrides cleanly
+    }
+    return fallbackOrigin;
   }
 
-  var apiBase = (scriptEl.getAttribute("data-api-base") || appOrigin).replace(/\/$/, "");
+  function sanitizeHexColor(rawColor, fallback) {
+    if (typeof rawColor === "string" && /^#[0-9a-fA-F]{6}$/.test(rawColor.trim())) {
+      return rawColor.trim();
+    }
+    return fallback;
+  }
+
+  var fallbackScriptOrigin = window.location.origin;
+  if (scriptEl.src) {
+    fallbackScriptOrigin = sanitizeOrigin(scriptEl.src, fallbackScriptOrigin);
+  }
+  var appOrigin = sanitizeOrigin(scriptEl.getAttribute("data-app-origin"), fallbackScriptOrigin);
+  var apiBase = (
+    sanitizeOrigin(scriptEl.getAttribute("data-api-base"), appOrigin) || appOrigin
+  ).replace(/\/$/, "");
   var defaultPosition =
     scriptEl.getAttribute("data-position") === "bottom_left" ? "bottom_left" : "bottom_right";
-  var defaultColor = scriptEl.getAttribute("data-primary-color") || "#1B5E4A";
+  var defaultColor = sanitizeHexColor(scriptEl.getAttribute("data-primary-color"), "#1B5E4A");
 
   var state = {
     open: false,
@@ -56,7 +73,7 @@
     }
 
     state.position = config.launcher_position === "bottom_left" ? "bottom_left" : "bottom_right";
-    state.primaryColor = config.primary_color || defaultColor;
+    state.primaryColor = sanitizeHexColor(config.primary_color, defaultColor);
     state.brandName = config.brand_name || config.display_name || "Support";
 
     var host = document.createElement("div");
@@ -141,7 +158,7 @@
     });
 
     function onWindowMessage(event) {
-      if (event.origin !== appOrigin) {
+      if (event.origin !== appOrigin || event.source !== iframe.contentWindow) {
         return;
       }
       var data = event.data;
@@ -189,12 +206,16 @@
   }
 
   function bootstrap() {
+    var hostOrigin = window.location.origin;
+    if (!hostOrigin || hostOrigin === "null") {
+      return;
+    }
     var url =
       apiBase +
       "/api/v1/widget/bootstrap/" +
       encodeURIComponent(widgetId) +
       "?origin=" +
-      encodeURIComponent(window.location.origin);
+      encodeURIComponent(hostOrigin);
 
     fetch(url, { method: "GET", credentials: "omit", headers: { Accept: "application/json" } })
       .then(function (resp) {

@@ -83,11 +83,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "Content-Type",
             "X-Request-ID",
             "X-Organization-Id",
+            "X-Widget-Session",
             "Idempotency-Key",
             resolved_settings.CSRF_HEADER_NAME,
         ],
         expose_headers=["X-Request-ID", resolved_settings.CSRF_HEADER_NAME],
     )
+
+    def _is_valid_http_origin(raw_origin: str | None) -> str | None:
+        if not raw_origin:
+            return None
+        cleaned = raw_origin.strip()
+        if not cleaned or cleaned == "null" or "\n" in cleaned or "\r" in cleaned:
+            return None
+        from urllib.parse import urlsplit
+
+        parsed = urlsplit(cleaned)
+        if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
+            return None
+        return f"{parsed.scheme.lower()}://{parsed.netloc}"
 
     @app.middleware("http")
     async def request_context_and_security_headers(
@@ -105,9 +119,34 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             path=request.url.path,
         )
 
+        bootstrap_prefix = f"{resolved_settings.API_V1_PREFIX}/widget/bootstrap/"
+        is_widget_bootstrap = request.url.path.startswith(bootstrap_prefix)
+        cors_origin = _is_valid_http_origin(request.headers.get("Origin"))
+
+        # Handle uncredentialed browser preflight for third-party script widget bootstrap
+        if is_widget_bootstrap and request.method == "OPTIONS" and cors_origin is not None:
+            preflight = Response(status_code=204)
+            preflight.headers["Access-Control-Allow-Origin"] = cors_origin
+            preflight.headers["Access-Control-Allow-Methods"] = "GET, OPTIONS"
+            preflight.headers["Access-Control-Allow-Headers"] = "Accept, Content-Type"
+            preflight.headers["Access-Control-Max-Age"] = "600"
+            preflight.headers["Vary"] = "Origin"
+            preflight.headers["X-Request-ID"] = request_id
+            for header_name, header_value in SECURITY_RESPONSE_HEADERS.items():
+                preflight.headers.setdefault(header_name, header_value)
+            structlog.contextvars.clear_contextvars()
+            return preflight
+
         started = time.perf_counter()
         response = await call_next(request)
         duration_ms = round((time.perf_counter() - started) * 1000, 2)
+
+        # Grant uncredentialed CORS only when WidgetService approved the origin (2xx)
+        if is_widget_bootstrap and cors_origin is not None and 200 <= response.status_code < 300:
+            response.headers["Access-Control-Allow-Origin"] = cors_origin
+            response.headers["Vary"] = "Origin"
+            if "access-control-allow-credentials" in response.headers:
+                del response.headers["Access-Control-Allow-Credentials"]
 
         response.headers["X-Request-ID"] = request_id
         for header_name, header_value in SECURITY_RESPONSE_HEADERS.items():

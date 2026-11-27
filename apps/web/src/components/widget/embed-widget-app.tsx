@@ -278,9 +278,14 @@ export function EmbedWidgetApp({
       onClose();
       return;
     }
-    if (typeof window !== "undefined" && window.parent && window.parent !== window) {
-      const targetOrigin = hostOrigin || "*";
-      window.parent.postMessage({ type: "supportgpt:close" }, targetOrigin);
+    if (
+      typeof window !== "undefined" &&
+      window.parent &&
+      window.parent !== window &&
+      hostOrigin &&
+      /^https?:\/\//i.test(hostOrigin)
+    ) {
+      window.parent.postMessage({ type: "supportgpt:close" }, hostOrigin);
     }
   }, [hostOrigin, onClose]);
 
@@ -373,6 +378,10 @@ export function EmbedWidgetApp({
         }
         setDraftText("");
       } catch (err) {
+        if (err instanceof ApiClientError && err.status === 401) {
+          writeStoredSessionToken(widgetId, null);
+          setSessionToken(null);
+        }
         setRetryPayload(text);
         setActionError(
           err instanceof ApiClientError
@@ -394,6 +403,7 @@ export function EmbedWidgetApp({
       sessionToken,
       visitorEmail,
       visitorName,
+      widgetId,
     ],
   );
 

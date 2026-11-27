@@ -304,6 +304,7 @@ class WidgetSessionInitRequest(BaseModel):
     widget_id: str = Field(min_length=8, max_length=64)
     visitor_id: str | None = Field(default=None, min_length=8, max_length=80)
     session_token: str | None = Field(default=None, min_length=16, max_length=2048)
+    rotate: bool = False
     host_origin: str | None = Field(default=None, max_length=512)
     visitor_name: str | None = Field(default=None, max_length=120)
     visitor_email: EmailStr | None = None
@@ -315,6 +316,15 @@ class WidgetSessionInitRequest(BaseModel):
             return None
         cleaned = sanitize_widget_text(value)[:120]
         return cleaned or None
+
+
+class WidgetSessionRevokeResponse(BaseModel):
+    """Confirmation that a widget visitor session has been revoked server-side."""
+
+    session_id: UUID
+    visitor_id: str
+    status: Literal["revoked"]
+    revoked_at: datetime
 
 
 class WidgetVisitorProfile(BaseModel):

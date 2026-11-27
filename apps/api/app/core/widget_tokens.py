@@ -72,7 +72,19 @@ def decode_widget_session_token(token: str, settings: Settings) -> WidgetSession
             raw,
             settings.SECRET_KEY.get_secret_value(),
             algorithms=[_WIDGET_JWT_ALGORITHM],
-            options={"require": ["sub", "org_id", "widget_config_id", "visitor_id", "exp", "jti"]},
+            options={
+                "require": [
+                    "sub",
+                    "org_id",
+                    "widget_config_id",
+                    "visitor_id",
+                    "ver",
+                    "type",
+                    "iat",
+                    "exp",
+                    "jti",
+                ]
+            },
         )
     except jwt.PyJWTError:
         return None
