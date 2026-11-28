@@ -6,6 +6,7 @@ import csv
 import hashlib
 import io
 import statistics
+from collections.abc import Iterator
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 from uuid import UUID
@@ -104,8 +105,14 @@ def _format_ms(val: float | int | None) -> str | None:
 
 
 def _csv_safe(val: Any) -> str:
-    """Neutralize formula-injection triggers for exported spreadsheet cells."""
-    s = "" if val is None else str(val)
+    """Neutralize formula-injection triggers on untrusted text without altering negative numbers."""
+    if val is None:
+        return ""
+    if isinstance(val, bool):
+        return str(val)
+    if isinstance(val, (int, float)):
+        return str(val)
+    s = str(val)
     stripped = s.lstrip()
     if s and (
         s[0] in ("=", "+", "-", "@", "\t", "\r")
@@ -113,6 +120,45 @@ def _csv_safe(val: Any) -> str:
     ):
         return f"'{s}"
     return s
+
+
+def _assignee_at_time(
+    history: list[tuple[datetime, UUID | None, UUID | None]],
+    event_at: datetime,
+    fallback_assigned_uid: UUID | None,
+) -> UUID | None:
+    """Resolve assigned user ID at exact UTC timestamp from ordered assignment history."""
+    if not history:
+        return fallback_assigned_uid
+    ev_utc = _ensure_utc(event_at)
+    owner: UUID | None = history[0][1]
+    for changed_at, _prev_uid, new_uid in history:
+        if _ensure_utc(changed_at) <= ev_utc:
+            owner = new_uid
+        else:
+            break
+    return owner
+
+
+def _stream_csv_chunks(
+    header: list[str],
+    rows: list[list[Any]],
+    *,
+    chunk_size: int = 200,
+) -> Iterator[str]:
+    """Yield RFC 4180 CSV slices incrementally so large exports do not buffer one giant string."""
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(header)
+    for idx, row in enumerate(rows, start=1):
+        writer.writerow(row)
+        if idx % chunk_size == 0:
+            yield buf.getvalue()
+            buf.seek(0)
+            buf.truncate(0)
+    tail = buf.getvalue()
+    if tail:
+        yield tail
 
 
 def resolve_analytics_window(
@@ -123,7 +169,7 @@ def resolve_analytics_window(
     end_date: date | None = None,
     now_utc: datetime | None = None,
 ) -> tuple[AnalyticsWindowSchema, ZoneInfo]:
-    """Compute organization-timezone reporting boundaries and previous comparison period."""
+    """Compute org-timezone start-inclusive, end-exclusive [start, end) windows in UTC."""
     resolved_tz_name, tz = _safe_zoneinfo(timezone_name)
     now = _ensure_utc(now_utc or datetime.now(UTC))
     now_local = now.astimezone(tz)
@@ -132,23 +178,24 @@ def resolve_analytics_window(
     granularity: AnalyticsBucketGranularity = "day"
 
     if preset == "today":
-        start_local = datetime.combine(today_local, time.min, tzinfo=tz)
-        end_local = now_local
-        elapsed = max(timedelta(seconds=1), end_local - start_local)
-        prev_start_local = start_local - timedelta(days=1)
-        prev_end_local = prev_start_local + elapsed
+        yest = today_local - timedelta(days=1)
+        start_utc = datetime.combine(today_local, time.min, tzinfo=tz).astimezone(UTC)
+        end_utc = now + timedelta(microseconds=1)
+        elapsed_utc = max(timedelta(seconds=1), end_utc - start_utc)
+        prev_start_utc = datetime.combine(yest, time.min, tzinfo=tz).astimezone(UTC)
+        prev_end_utc = min(start_utc, prev_start_utc + elapsed_utc)
         local_start_date = today_local
         local_end_date = today_local
         granularity = "hour"
         label = f"Today ({today_local.isoformat()})"
-        prev_label = f"Yesterday same elapsed window ({prev_start_local.date().isoformat()})"
+        prev_label = f"Yesterday same elapsed window ({yest.isoformat()})"
     elif preset == "yesterday":
         yest = today_local - timedelta(days=1)
         prev_day = yest - timedelta(days=1)
-        start_local = datetime.combine(yest, time.min, tzinfo=tz)
-        end_local = datetime.combine(yest, time.max, tzinfo=tz)
-        prev_start_local = datetime.combine(prev_day, time.min, tzinfo=tz)
-        prev_end_local = datetime.combine(prev_day, time.max, tzinfo=tz)
+        start_utc = datetime.combine(yest, time.min, tzinfo=tz).astimezone(UTC)
+        end_utc = datetime.combine(today_local, time.min, tzinfo=tz).astimezone(UTC)
+        prev_start_utc = datetime.combine(prev_day, time.min, tzinfo=tz).astimezone(UTC)
+        prev_end_utc = start_utc
         local_start_date = yest
         local_end_date = yest
         granularity = "hour"
@@ -158,26 +205,25 @@ def resolve_analytics_window(
         days = int(preset[:-1])
         local_start_date = today_local - timedelta(days=days - 1)
         local_end_date = today_local
-        start_local = datetime.combine(local_start_date, time.min, tzinfo=tz)
-        end_local = now_local
-        span = end_local - start_local
-        prev_end_local = start_local - timedelta(microseconds=1)
-        prev_start_local = prev_end_local - span
+        start_utc = datetime.combine(local_start_date, time.min, tzinfo=tz).astimezone(UTC)
+        end_utc = now + timedelta(microseconds=1)
+        span_utc = max(timedelta(seconds=1), end_utc - start_utc)
+        prev_end_utc = start_utc
+        prev_start_utc = start_utc - span_utc
+        prev_disp_start = prev_start_utc.astimezone(tz).date()
+        prev_disp_end = (prev_end_utc - timedelta(microseconds=1)).astimezone(tz).date()
         label = f"Last {days} days ({local_start_date.isoformat()} to {local_end_date.isoformat()})"
         prev_label = (
-            f"Previous {days} days "
-            f"({prev_start_local.date().isoformat()} to {prev_end_local.date().isoformat()})"
+            f"Previous {days} days ({prev_disp_start.isoformat()} to {prev_disp_end.isoformat()})"
         )
     elif preset == "this_month":
         first_this = today_local.replace(day=1)
-        last_prev_end_date = first_this - timedelta(days=1)
-        first_prev = last_prev_end_date.replace(day=1)
-        start_local = datetime.combine(first_this, time.min, tzinfo=tz)
-        end_local = now_local
-        elapsed = end_local - start_local
-        prev_start_local = datetime.combine(first_prev, time.min, tzinfo=tz)
-        prev_month_cap = datetime.combine(last_prev_end_date, time.max, tzinfo=tz)
-        prev_end_local = min(prev_month_cap, prev_start_local + elapsed)
+        first_prev = (first_this - timedelta(days=1)).replace(day=1)
+        start_utc = datetime.combine(first_this, time.min, tzinfo=tz).astimezone(UTC)
+        end_utc = now + timedelta(microseconds=1)
+        elapsed_utc = max(timedelta(seconds=1), end_utc - start_utc)
+        prev_start_utc = datetime.combine(first_prev, time.min, tzinfo=tz).astimezone(UTC)
+        prev_end_utc = min(start_utc, prev_start_utc + elapsed_utc)
         local_start_date = first_this
         local_end_date = today_local
         label = f"This month ({first_this.strftime('%b %Y')})"
@@ -186,12 +232,11 @@ def resolve_analytics_window(
         first_this = today_local.replace(day=1)
         last_prev_date = first_this - timedelta(days=1)
         first_prev = last_prev_date.replace(day=1)
-        prev_prev_end_date = first_prev - timedelta(days=1)
-        first_prev_prev = prev_prev_end_date.replace(day=1)
-        start_local = datetime.combine(first_prev, time.min, tzinfo=tz)
-        end_local = datetime.combine(last_prev_date, time.max, tzinfo=tz)
-        prev_start_local = datetime.combine(first_prev_prev, time.min, tzinfo=tz)
-        prev_end_local = datetime.combine(prev_prev_end_date, time.max, tzinfo=tz)
+        first_prev_prev = (first_prev - timedelta(days=1)).replace(day=1)
+        start_utc = datetime.combine(first_prev, time.min, tzinfo=tz).astimezone(UTC)
+        end_utc = datetime.combine(first_this, time.min, tzinfo=tz).astimezone(UTC)
+        prev_start_utc = datetime.combine(first_prev_prev, time.min, tzinfo=tz).astimezone(UTC)
+        prev_end_utc = start_utc
         local_start_date = first_prev
         local_end_date = last_prev_date
         label = f"Previous month ({first_prev.strftime('%b %Y')})"
@@ -217,13 +262,14 @@ def resolve_analytics_window(
             )
         local_start_date = start_date
         local_end_date = end_date
-        start_local = datetime.combine(start_date, time.min, tzinfo=tz)
-        end_local = datetime.combine(end_date, time.max, tzinfo=tz)
+        end_exclusive_date = end_date + timedelta(days=1)
+        start_utc = datetime.combine(start_date, time.min, tzinfo=tz).astimezone(UTC)
+        end_utc = datetime.combine(end_exclusive_date, time.min, tzinfo=tz).astimezone(UTC)
         span_days = (end_date - start_date).days + 1
+        prev_start_date = start_date - timedelta(days=span_days)
         prev_end_date = start_date - timedelta(days=1)
-        prev_start_date = prev_end_date - timedelta(days=span_days - 1)
-        prev_start_local = datetime.combine(prev_start_date, time.min, tzinfo=tz)
-        prev_end_local = datetime.combine(prev_end_date, time.max, tzinfo=tz)
+        prev_start_utc = datetime.combine(prev_start_date, time.min, tzinfo=tz).astimezone(UTC)
+        prev_end_utc = start_utc
         if start_date == end_date:
             granularity = "hour"
         label = f"Custom ({start_date.isoformat()} to {end_date.isoformat()})"
@@ -237,10 +283,10 @@ def resolve_analytics_window(
         AnalyticsWindowSchema(
             preset=preset,
             timezone=resolved_tz_name,
-            start_at=start_local.astimezone(UTC),
-            end_at=end_local.astimezone(UTC),
-            previous_start_at=prev_start_local.astimezone(UTC),
-            previous_end_at=prev_end_local.astimezone(UTC),
+            start_at=start_utc,
+            end_at=end_utc,
+            previous_start_at=prev_start_utc,
+            previous_end_at=prev_end_utc,
             start_date=local_start_date,
             end_date=local_end_date,
             bucket_granularity=granularity,
@@ -258,20 +304,22 @@ def _init_buckets(
 ) -> tuple[list[str], dict[str, dict[str, Any]]]:
     order: list[str] = []
     buckets: dict[str, dict[str, Any]] = {}
-    start_local = window.start_at.astimezone(tz)
-    end_local = window.end_at.astimezone(tz)
 
     if window.bucket_granularity == "hour":
-        cursor = start_local.replace(minute=0, second=0, microsecond=0)
-        end_h = end_local.replace(minute=0, second=0, microsecond=0)
-        while cursor <= end_h:
-            key = cursor.strftime("%Y-%m-%dT%H")
+        start_utc = _ensure_utc(window.start_at).replace(minute=0, second=0, microsecond=0)
+        inclusive_last_utc = (_ensure_utc(window.end_at) - timedelta(microseconds=1)).replace(
+            minute=0, second=0, microsecond=0
+        )
+        cursor_utc = start_utc
+        while cursor_utc <= inclusive_last_utc:
+            local_cursor = cursor_utc.astimezone(tz)
+            key = local_cursor.isoformat(timespec="hours")
             order.append(key)
             buckets[key] = {
-                "label": cursor.strftime("%H:00"),
+                "label": local_cursor.strftime("%H:00"),
                 "values": {k: 0 for k in metric_keys},
             }
-            cursor += timedelta(hours=1)
+            cursor_utc += timedelta(hours=1)
     else:
         cursor_date = window.start_date
         while cursor_date <= window.end_date:
@@ -293,7 +341,7 @@ def _bucket_key_for_dt(
 ) -> str:
     local_dt = _ensure_utc(dt).astimezone(tz)
     if granularity == "hour":
-        return local_dt.strftime("%Y-%m-%dT%H")
+        return local_dt.replace(minute=0, second=0, microsecond=0).isoformat(timespec="hours")
     return local_dt.date().isoformat()
 
 
@@ -611,6 +659,7 @@ class AnalyticsService:
         )
         fp = _filter_fingerprint(
             {
+                "tz": window.timezone,
                 "p": preset,
                 "s": start_date,
                 "e": end_date,
@@ -738,12 +787,12 @@ class AnalyticsService:
             created_t = [
                 r
                 for r in t_curr["ticket_rows"]
-                if window.start_at <= _ensure_utc(r[6]) <= window.end_at
+                if window.start_at <= _ensure_utc(r[6]) < window.end_at
             ]
             prev_t = [
                 r
                 for r in t_curr["ticket_rows"]
-                if window.previous_start_at <= _ensure_utc(r[6]) <= window.previous_end_at
+                if window.previous_start_at <= _ensure_utc(r[6]) < window.previous_end_at
             ]
             kpis.append(
                 _make_metric(
@@ -896,6 +945,7 @@ class AnalyticsService:
         )
         fp = _filter_fingerprint(
             {
+                "tz": window.timezone,
                 "p": preset,
                 "s": start_date,
                 "e": end_date,
@@ -1122,6 +1172,7 @@ class AnalyticsService:
         )
         fp = _filter_fingerprint(
             {
+                "tz": window.timezone,
                 "p": preset,
                 "s": start_date,
                 "e": end_date,
@@ -1202,6 +1253,27 @@ class AnalyticsService:
         )
 
         has_convs = curr_c["lifetime_total"] > 0
+        partial_reopen = curr_c.get("reopened_without_counter", 0) > 0
+        reopened_metric = _make_metric(
+            key="reopened_conversations_count",
+            label="Reopened Conversations",
+            value=curr_c["reopened_in_period"] if has_convs else None,
+            previous_value=prev_c["reopened_in_period"] if has_convs else None,
+            formatter=_format_int,
+            higher_is_better=False,
+            definition=(
+                "Distinct conversations with reopened_at inside the selected reporting window."
+            ),
+            source="conversations",
+            available=has_convs,
+        )
+        if partial_reopen:
+            reopened_metric.data_status = "partial"
+            reopened_metric.availability_note = (
+                "Pre-analytics reopen records retain only latest "
+                "reopened_at without multi-cycle count."
+            )
+
         metrics = [
             _make_metric(
                 key="first_human_response_avg_seconds",
@@ -1262,7 +1334,10 @@ class AnalyticsService:
                 formatter=_format_duration_seconds,
                 unit="seconds",
                 higher_is_better=False,
-                definition="Mean elapsed time from conversation creation to resolved_at.",
+                definition=(
+                    "Mean elapsed time from conversation creation to latest resolved_at "
+                    "(reopen clears resolved_at until re-resolved)."
+                ),
                 source="conversations",
                 available=res_avg is not None,
                 availability_note=None
@@ -1277,21 +1352,13 @@ class AnalyticsService:
                 formatter=_format_duration_seconds,
                 unit="seconds",
                 higher_is_better=False,
-                definition="Median elapsed time from conversation creation to resolved_at.",
+                definition=(
+                    "Median elapsed time from conversation creation to latest resolved_at."
+                ),
                 source="conversations",
                 available=res_med is not None,
             ),
-            _make_metric(
-                key="reopened_conversations_count",
-                label="Reopened Conversations",
-                value=curr_c["reopened_in_period"] if has_convs else None,
-                previous_value=prev_c["reopened_in_period"] if has_convs else None,
-                formatter=_format_int,
-                higher_is_better=False,
-                definition="Conversations with reopened_at inside the selected reporting window.",
-                source="conversations",
-                available=has_convs,
-            ),
+            reopened_metric,
             _make_metric(
                 key="reopen_rate_percent",
                 label="Reopen Rate",
@@ -1453,6 +1520,9 @@ class AnalyticsService:
             sla_policy_id=sla_policy_id,
         )
         rows = raw["clock_rows"]
+        ticket_hist_map: dict[UUID, list[tuple[datetime, UUID | None, UUID | None]]] = {}
+        for tid, h_at, prev_uid, new_uid in raw.get("ticket_history_rows", []):
+            ticket_hist_map.setdefault(tid, []).append((h_at, prev_uid, new_uid))
 
         def _evaluate_window(start: datetime, end: datetime) -> dict[str, Any]:
             met = 0
@@ -1480,23 +1550,40 @@ class AnalyticsService:
                 warn_at,
                 t_prio,
                 t_agent,
+                t_id,
             ) in rows:
+                t_hist = ticket_hist_map.get(t_id, [])
+                event_ref_at = breached_at or completed_at or started_at
+                hist_owner = _assignee_at_time(t_hist, event_ref_at, t_agent)
+
+                if agent_user_id is not None:
+                    active_match = (
+                        state in {"active", "warning", "paused"} and t_agent == agent_user_id
+                    )
+                    if hist_owner != agent_user_id and not active_match:
+                        continue
+
                 pol_key = (pol_id, pol_name)
                 p_stats = by_policy.setdefault(
                     pol_key, {"total": 0, "met": 0, "breached": 0, "warning": 0, "active": 0}
                 )
-                a_stats = by_agent.setdefault(t_agent, {"total": 0, "met": 0, "breached": 0})
+                start_owner = _assignee_at_time(t_hist, started_at, t_agent)
                 s_utc = _ensure_utc(started_at)
-                if start <= s_utc <= end:
+                if start <= s_utc < end:
                     p_stats["total"] += 1
-                    a_stats["total"] += 1
+                    st_stats = by_agent.setdefault(
+                        start_owner, {"total": 0, "met": 0, "breached": 0}
+                    )
+                    st_stats["total"] += 1
                 if state in {"active", "warning", "paused"}:
                     p_stats["active"] += 1
-                if warn_at is not None and start <= _ensure_utc(warn_at) <= end:
+                if warn_at is not None and start <= _ensure_utc(warn_at) < end:
                     p_stats["warning"] += 1
                     warning_dts.append(warn_at)
 
-                if breached_at is not None and start <= _ensure_utc(breached_at) <= end:
+                if breached_at is not None and start <= _ensure_utc(breached_at) < end:
+                    br_owner = _assignee_at_time(t_hist, breached_at, t_agent)
+                    a_stats = by_agent.setdefault(br_owner, {"total": 0, "met": 0, "breached": 0})
                     breached += 1
                     breach_dts.append(breached_at)
                     p_stats["breached"] += 1
@@ -1510,8 +1597,10 @@ class AnalyticsService:
                     state == "completed"
                     and breached_at is None
                     and completed_at is not None
-                    and start <= _ensure_utc(completed_at) <= end
+                    and start <= _ensure_utc(completed_at) < end
                 ):
+                    comp_owner = _assignee_at_time(t_hist, completed_at, t_agent)
+                    a_stats = by_agent.setdefault(comp_owner, {"total": 0, "met": 0, "breached": 0})
                     met += 1
                     completed_dts.append(completed_at)
                     p_stats["met"] += 1
@@ -1595,6 +1684,7 @@ class AnalyticsService:
         )
         fp = _filter_fingerprint(
             {
+                "tz": window.timezone,
                 "p": preset,
                 "s": start_date,
                 "e": end_date,
@@ -1796,7 +1886,14 @@ class AnalyticsService:
             tenant.organization_id, preset=preset, start_date=start_date, end_date=end_date
         )
         fp = _filter_fingerprint(
-            {"p": preset, "s": start_date, "e": end_date, "ch": channel, "pr": priority}
+            {
+                "tz": window.timezone,
+                "p": preset,
+                "s": start_date,
+                "e": end_date,
+                "ch": channel,
+                "pr": priority,
+            }
         )
         org_ver = await get_org_cache_version(tenant.organization_id, self._settings)
         cache_key = build_dashboard_cache_key(
@@ -1845,7 +1942,26 @@ class AnalyticsService:
                 acc[uid] = _empty_acc()
             return acc[uid]
 
+        conv_hist_map: dict[UUID, list[tuple[datetime, UUID | None, UUID | None]]] = {}
+        for cid, h_at, prev_uid, new_uid in raw.get("conv_history_rows", []):
+            conv_hist_map.setdefault(cid, []).append((h_at, prev_uid, new_uid))
+
+        ticket_hist_map: dict[UUID, list[tuple[datetime, UUID | None, UUID | None]]] = {}
+        for tid, h_at, prev_uid, new_uid in raw.get("ticket_history_rows", []):
+            ticket_hist_map.setdefault(tid, []).append((h_at, prev_uid, new_uid))
+
+        first_public_responder: dict[UUID, UUID] = {}
+        period_public_responders: dict[UUID, set[UUID]] = {}
+        for cid, sender_uid, msg_at in raw.get("agent_public_msgs", []):
+            if sender_uid is None:
+                continue
+            first_public_responder.setdefault(cid, sender_uid)
+            msg_utc = _ensure_utc(msg_at)
+            if window.start_at <= msg_utc < window.end_at:
+                period_public_responders.setdefault(cid, set()).add(sender_uid)
+
         for (
+            conv_id,
             assigned_uid,
             resolved_uid,
             st,
@@ -1855,46 +1971,65 @@ class AnalyticsService:
             fhr_at,
             last_msg_at,
         ) in raw["conv_rows"]:
-            owner_bucket = _bucket_for(assigned_uid)
+            c_hist = conv_hist_map.get(conv_id, [])
             if st in {"open", "pending"}:
-                owner_bucket["conv_open"] += 1
-            in_win = (window.start_at <= _ensure_utc(cr_at) <= window.end_at) or (
+                _bucket_for(assigned_uid)["conv_open"] += 1
+
+            handled_actors: set[UUID] = set()
+            in_win = (window.start_at <= _ensure_utc(cr_at) < window.end_at) or (
                 last_msg_at is not None
-                and window.start_at <= _ensure_utc(last_msg_at) <= window.end_at
+                and window.start_at <= _ensure_utc(last_msg_at) < window.end_at
             )
-            if in_win:
-                owner_bucket["conv_active"] += 1
-            if res_at is not None and window.start_at <= _ensure_utc(res_at) <= window.end_at:
-                res_owner = assigned_uid or resolved_uid
+            if in_win and assigned_uid is not None:
+                handled_actors.add(assigned_uid)
+            for h_at, _prev_uid, new_uid in c_hist:
+                if window.start_at <= _ensure_utc(h_at) < window.end_at and new_uid is not None:
+                    handled_actors.add(new_uid)
+            handled_actors.update(period_public_responders.get(conv_id, set()))
+            if handled_actors:
+                for actor_uid in handled_actors:
+                    _bucket_for(actor_uid)["conv_active"] += 1
+            elif in_win and assigned_uid is None:
+                unassigned["conv_active"] += 1
+
+            if res_at is not None and window.start_at <= _ensure_utc(res_at) < window.end_at:
+                res_owner = resolved_uid or _assignee_at_time(c_hist, res_at, assigned_uid)
                 rb = _bucket_for(res_owner)
                 rb["conv_resolved"] += 1
                 rb["res_pairs"].append((cr_at, res_at))
+
             if (
                 fc_msg_at is not None
                 and fhr_at is not None
-                and window.start_at <= _ensure_utc(fhr_at) <= window.end_at
+                and window.start_at <= _ensure_utc(fhr_at) < window.end_at
             ):
-                owner_bucket["frt_pairs"].append((fc_msg_at, fhr_at))
+                frt_owner = first_public_responder.get(conv_id) or _assignee_at_time(
+                    c_hist, fhr_at, assigned_uid
+                )
+                _bucket_for(frt_owner)["frt_pairs"].append((fc_msg_at, fhr_at))
 
-        for assigned_uid, resolved_uid, st, _cr_at, res_at in raw["ticket_rows"]:
+        for ticket_id, assigned_uid, resolved_uid, st, _cr_at, res_at in raw["ticket_rows"]:
+            t_hist = ticket_hist_map.get(ticket_id, [])
             tb = _bucket_for(assigned_uid)
             if st in {"new", "open", "pending", "on_hold", "escalated"}:
                 tb["ticket_open"] += 1
-            if res_at is not None and window.start_at <= _ensure_utc(res_at) <= window.end_at:
-                r_owner = assigned_uid or resolved_uid
+            if res_at is not None and window.start_at <= _ensure_utc(res_at) < window.end_at:
+                r_owner = resolved_uid or _assignee_at_time(t_hist, res_at, assigned_uid)
                 _bucket_for(r_owner)["ticket_resolved"] += 1
 
-        for assigned_uid, state, comp_at, br_at in raw["sla_rows"]:
-            sb = _bucket_for(assigned_uid)
-            if br_at is not None and window.start_at <= _ensure_utc(br_at) <= window.end_at:
-                sb["sla_breached"] += 1
+        for ticket_id, assigned_uid, state, comp_at, br_at in raw["sla_rows"]:
+            t_hist = ticket_hist_map.get(ticket_id, [])
+            if br_at is not None and window.start_at <= _ensure_utc(br_at) < window.end_at:
+                br_owner = _assignee_at_time(t_hist, br_at, assigned_uid)
+                _bucket_for(br_owner)["sla_breached"] += 1
             elif (
                 state == "completed"
                 and br_at is None
                 and comp_at is not None
-                and window.start_at <= _ensure_utc(comp_at) <= window.end_at
+                and window.start_at <= _ensure_utc(comp_at) < window.end_at
             ):
-                sb["sla_met"] += 1
+                comp_owner = _assignee_at_time(t_hist, comp_at, assigned_uid)
+                _bucket_for(comp_owner)["sla_met"] += 1
 
         def _build_row(uid: UUID | None, data_map: dict[str, Any]) -> AgentPerformanceRow:
             info = members.get(uid) if uid is not None else None
@@ -2038,6 +2173,7 @@ class AnalyticsService:
         )
         fp = _filter_fingerprint(
             {
+                "tz": window.timezone,
                 "p": preset,
                 "s": start_date,
                 "e": end_date,
@@ -2075,33 +2211,33 @@ class AnalyticsService:
         rows = data["ticket_rows"]
         breached_ids = data["breached_ticket_ids"]
 
-        created_curr = [r for r in rows if window.start_at <= _ensure_utc(r[6]) <= window.end_at]
+        created_curr = [r for r in rows if window.start_at <= _ensure_utc(r[6]) < window.end_at]
         created_prev = [
             r
             for r in rows
-            if window.previous_start_at <= _ensure_utc(r[6]) <= window.previous_end_at
+            if window.previous_start_at <= _ensure_utc(r[6]) < window.previous_end_at
         ]
         resolved_curr = [
             r
             for r in rows
-            if r[7] is not None and window.start_at <= _ensure_utc(r[7]) <= window.end_at
+            if r[7] is not None and window.start_at <= _ensure_utc(r[7]) < window.end_at
         ]
         resolved_prev = [
             r
             for r in rows
             if r[7] is not None
-            and window.previous_start_at <= _ensure_utc(r[7]) <= window.previous_end_at
+            and window.previous_start_at <= _ensure_utc(r[7]) < window.previous_end_at
         ]
         reopened_curr = [
             r
             for r in rows
-            if r[9] is not None and window.start_at <= _ensure_utc(r[9]) <= window.end_at
+            if r[9] is not None and window.start_at <= _ensure_utc(r[9]) < window.end_at
         ]
         reopened_prev = [
             r
             for r in rows
             if r[9] is not None
-            and window.previous_start_at <= _ensure_utc(r[9]) <= window.previous_end_at
+            and window.previous_start_at <= _ensure_utc(r[9]) < window.previous_end_at
         ]
 
         open_backlog = [
@@ -2226,7 +2362,7 @@ class AnalyticsService:
             ab = agent_agg.setdefault(aid, {"open": 0, "resolved": 0, "breached": 0})
             if st in {"new", "open", "pending", "on_hold", "escalated"}:
                 ab["open"] += 1
-            if res_at is not None and window.start_at <= _ensure_utc(res_at) <= window.end_at:
+            if res_at is not None and window.start_at <= _ensure_utc(res_at) < window.end_at:
                 ab["resolved"] += 1
             if tid in breached_ids:
                 ab["breached"] += 1
@@ -2281,7 +2417,9 @@ class AnalyticsService:
         window, tz = await self._resolve_org_window(
             tenant.organization_id, preset=preset, start_date=start_date, end_date=end_date
         )
-        fp = _filter_fingerprint({"p": preset, "s": start_date, "e": end_date, "ctx": ai_context})
+        fp = _filter_fingerprint(
+            {"tz": window.timezone, "p": preset, "s": start_date, "e": end_date, "ctx": ai_context}
+        )
         org_ver = await get_org_cache_version(tenant.organization_id, self._settings)
         cache_key = build_dashboard_cache_key(
             organization_id=tenant.organization_id,
@@ -2530,6 +2668,7 @@ class AnalyticsService:
         )
         fp = _filter_fingerprint(
             {
+                "tz": window.timezone,
                 "p": preset,
                 "s": start_date,
                 "e": end_date,
@@ -2830,7 +2969,7 @@ class AnalyticsService:
         sla_policy_id: UUID | None = None,
         ai_context: str | None = None,
         collection_id: UUID | None = None,
-    ) -> tuple[str, str]:
+    ) -> tuple[Iterator[str], str]:
         if not self._authz.has_permission(tenant.permissions, "analytics.export"):
             raise AuthorizationError("Missing required permission analytics.export.")
 
@@ -2847,12 +2986,12 @@ class AnalyticsService:
             tenant.organization_id, preset=preset, start_date=start_date, end_date=end_date
         )
 
-        buf = io.StringIO()
-        writer = csv.writer(buf)
         filename = (
             f"supportgpt-analytics-{report}-{window.start_date.isoformat()}"
             f"-{window.end_date.isoformat()}.csv"
         )
+        header: list[str] = []
+        csv_rows: list[list[Any]] = []
 
         if report == "conversations":
             members = await self._repo.list_org_members(tenant.organization_id)
@@ -2866,25 +3005,23 @@ class AnalyticsService:
                 agent_user_id=agent_user_id,
                 tag_id=tag_id,
             )
-            writer.writerow(
-                [
-                    "reference_code",
-                    "channel",
-                    "status",
-                    "priority",
-                    "assigned_agent",
-                    "customer_name",
-                    "ai_participated",
-                    "human_participated",
-                    "is_escalated",
-                    "resolution_type",
-                    "reopen_count",
-                    "first_customer_message_at",
-                    "first_human_response_at",
-                    "resolved_at",
-                    "created_at",
-                ]
-            )
+            header = [
+                "reference_code",
+                "channel",
+                "status",
+                "priority",
+                "assigned_agent",
+                "customer_name",
+                "ai_participated",
+                "human_participated",
+                "is_escalated",
+                "resolution_type",
+                "reopen_count",
+                "first_customer_message_at",
+                "first_human_response_at",
+                "resolved_at",
+                "created_at",
+            ]
             for (
                 ref,
                 ch,
@@ -2907,7 +3044,7 @@ class AnalyticsService:
                     if aid is None
                     else (members[aid]["full_name"] if aid in members else str(aid))
                 )
-                writer.writerow(
+                csv_rows.append(
                     [
                         _csv_safe(ref),
                         _csv_safe(ch),
@@ -2938,29 +3075,27 @@ class AnalyticsService:
                 category=category,
                 agent_user_id=agent_user_id,
             )
-            writer.writerow(
-                [
-                    "reference_code",
-                    "subject",
-                    "status",
-                    "priority",
-                    "category",
-                    "source",
-                    "assigned_agent",
-                    "reopen_count",
-                    "first_response_at",
-                    "resolved_at",
-                    "closed_at",
-                    "created_at",
-                ]
-            )
+            header = [
+                "reference_code",
+                "subject",
+                "status",
+                "priority",
+                "category",
+                "source",
+                "assigned_agent",
+                "reopen_count",
+                "first_response_at",
+                "resolved_at",
+                "closed_at",
+                "created_at",
+            ]
             for ref, subj, st, pr, cat, src, aid, reo, fr_at, res_at, cl_at, cr_at in rows:
                 agent_lbl = (
                     "Unassigned"
                     if aid is None
                     else (members[aid]["full_name"] if aid in members else str(aid))
                 )
-                writer.writerow(
+                csv_rows.append(
                     [
                         _csv_safe(ref),
                         _csv_safe(subj),
@@ -2984,32 +3119,31 @@ class AnalyticsService:
                 start_at=window.start_at,
                 end_at=window.end_at,
                 priority=priority,
+                category=category,
                 agent_user_id=agent_user_id,
                 sla_policy_id=sla_policy_id,
             )
-            writer.writerow(
-                [
-                    "ticket_reference",
-                    "ticket_priority",
-                    "assigned_agent",
-                    "policy_name",
-                    "clock_type",
-                    "cycle_number",
-                    "state",
-                    "target_minutes",
-                    "started_at",
-                    "due_at",
-                    "completed_at",
-                    "breached_at",
-                ]
-            )
+            header = [
+                "ticket_reference",
+                "ticket_priority",
+                "assigned_agent",
+                "policy_name",
+                "clock_type",
+                "cycle_number",
+                "state",
+                "target_minutes",
+                "started_at",
+                "due_at",
+                "completed_at",
+                "breached_at",
+            ]
             for ref, pr, aid, pname, ctype, cyc, st, tmin, st_at, due_at, comp_at, br_at in rows:
                 agent_lbl = (
                     "Unassigned"
                     if aid is None
                     else (members[aid]["full_name"] if aid in members else str(aid))
                 )
-                writer.writerow(
+                csv_rows.append(
                     [
                         _csv_safe(ref),
                         _csv_safe(pr),
@@ -3036,32 +3170,34 @@ class AnalyticsService:
                 priority=priority,
                 refresh=True,
             )
-            writer.writerow(
-                [
-                    "agent_name",
-                    "roles",
-                    "open_conversations",
-                    "active_conversations_in_period",
-                    "resolved_conversations",
-                    "avg_first_human_response_seconds",
-                    "avg_conversation_resolution_seconds",
-                    "open_tickets",
-                    "tickets_resolved",
-                    "sla_met",
-                    "sla_breached",
-                    "sla_compliance_percent",
-                ]
-            )
+            header = [
+                "agent_name",
+                "roles",
+                "open_conversations",
+                "active_conversations_in_period",
+                "resolved_conversations",
+                "avg_first_human_response_seconds",
+                "avg_conversation_resolution_seconds",
+                "open_tickets",
+                "tickets_resolved",
+                "sla_met",
+                "sla_breached",
+                "sla_compliance_percent",
+            ]
             for row in [*agents_resp.agents, agents_resp.unassigned_summary]:
-                writer.writerow(
+                csv_rows.append(
                     [
                         _csv_safe(row.agent_name),
                         _csv_safe(", ".join(row.role_names)),
                         row.assigned_conversations_open,
                         row.conversations_active_in_period,
                         row.conversations_resolved_in_period,
-                        row.first_human_response_avg_seconds or "",
-                        row.resolution_time_avg_seconds or "",
+                        row.first_human_response_avg_seconds
+                        if row.first_human_response_avg_seconds is not None
+                        else "",
+                        row.resolution_time_avg_seconds
+                        if row.resolution_time_avg_seconds is not None
+                        else "",
                         row.open_tickets_assigned,
                         row.tickets_resolved_in_period,
                         row.sla_met_count,
@@ -3079,22 +3215,20 @@ class AnalyticsService:
                 end_at=window.end_at,
                 ai_context=ai_context,
             )
-            writer.writerow(
-                [
-                    "source_context",
-                    "status",
-                    "retrieval_status",
-                    "latency_ms",
-                    "escalated",
-                    "refused_insufficient_evidence",
-                    "error_code",
-                    "created_at",
-                ]
-            )
+            header = [
+                "source_context",
+                "status",
+                "retrieval_status",
+                "latency_ms",
+                "escalated",
+                "refused_insufficient_evidence",
+                "error_code",
+                "created_at",
+            ]
             for ctx, st, rstat, lat, esc, ref, err, cr_at in ai_data["event_rows"]:
                 if ai_context != "onboarding_test" and ctx == "onboarding_test":
                     continue
-                writer.writerow(
+                csv_rows.append(
                     [
                         _csv_safe(ctx),
                         _csv_safe(st),
@@ -3116,18 +3250,16 @@ class AnalyticsService:
                 collection_id=collection_id,
                 refresh=True,
             )
-            writer.writerow(
-                [
-                    "row_type",
-                    "name_or_query",
-                    "visibility_or_collection",
-                    "sources_or_occurrences",
-                    "documents_or_status",
-                    "indexed_or_chunks",
-                ]
-            )
+            header = [
+                "row_type",
+                "name_or_query",
+                "visibility_or_collection",
+                "sources_or_occurrences",
+                "documents_or_status",
+                "indexed_or_chunks",
+            ]
             for col in k_resp.collections_coverage:
-                writer.writerow(
+                csv_rows.append(
                     [
                         "collection_coverage",
                         _csv_safe(col.collection_name),
@@ -3138,7 +3270,7 @@ class AnalyticsService:
                     ]
                 )
             for gap in k_resp.top_gaps:
-                writer.writerow(
+                csv_rows.append(
                     [
                         "knowledge_gap",
                         _csv_safe(gap.query_text),
@@ -3149,7 +3281,7 @@ class AnalyticsService:
                     ]
                 )
 
-        return buf.getvalue(), filename
+        return _stream_csv_chunks(header, csv_rows), filename
 
     # ------------------------------------------------------------------
     # Platform Analytics (Super Admin Only — Isolated Domain)

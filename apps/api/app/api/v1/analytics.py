@@ -313,7 +313,7 @@ async def export_analytics_report(
     db: AsyncSession = Depends(get_db),
 ) -> StreamingResponse:
     tenant = _require_tenant_ctx(auth_ctx)
-    csv_body, filename = await AnalyticsService(db, settings).export_report_csv(
+    csv_stream, filename = await AnalyticsService(db, settings).export_report_csv(
         tenant=tenant,
         report=report,
         preset=preset,
@@ -330,7 +330,7 @@ async def export_analytics_report(
         collection_id=collection_id,
     )
     return StreamingResponse(
-        iter([csv_body]),
+        csv_stream,
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )

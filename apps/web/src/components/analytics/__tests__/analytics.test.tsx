@@ -390,4 +390,31 @@ describe("Enterprise Analytics Module", () => {
     expect(await screen.findByText("Analytics Section Restricted")).toBeInTheDocument();
     expect(screen.getByText("Insufficient organization permissions.")).toBeInTheDocument();
   });
+
+  it("distinguishes partial historical coverage badge cleanly alongside zero and unavailable", async () => {
+    const partialOverview = makeOverviewResponse();
+    partialOverview.kpis.push({
+      key: "reopened_conversations_count",
+      label: "Reopened Conversations",
+      value: 0,
+      formatted_value: "0",
+      previous_value: 2,
+      formatted_previous_value: "2",
+      delta: -2,
+      delta_percent: -100.0,
+      delta_direction: "down",
+      higher_is_better: false,
+      unit: "conversations",
+      data_status: "partial",
+      availability_note: "Pre-analytics reopen records retain only latest reopened_at.",
+      definition: "Distinct reopened conversations.",
+      source: "conversations",
+    });
+    vi.spyOn(apiClient, "fetchAnalyticsFilters").mockResolvedValue(makeFilters());
+    vi.spyOn(apiClient, "fetchAnalyticsOverview").mockResolvedValue(partialOverview);
+
+    render(<AnalyticsView />);
+    expect(await screen.findByText("Partial")).toBeInTheDocument();
+    expect(screen.getByText("0")).toBeInTheDocument();
+  });
 });

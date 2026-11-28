@@ -13,6 +13,7 @@ from app.models.dashboard_events import AIExecutionEvent
 from app.models.inbox import (
     Conversation,
     ConversationAIDraft,
+    ConversationAssignmentHistory,
     ConversationMessage,
     ConversationTag,
     ConversationTagLink,
@@ -29,7 +30,13 @@ from app.models.knowledge import (
 from app.models.organization import Organization
 from app.models.organization_membership import OrganizationMembership
 from app.models.role import Role
-from app.models.tickets import EscalationExecution, SlaExecutionRecord, SlaPolicy, Ticket
+from app.models.tickets import (
+    EscalationExecution,
+    SlaExecutionRecord,
+    SlaPolicy,
+    Ticket,
+    TicketAssignmentHistory,
+)
 from app.models.user import User
 from app.models.user_role_assignment import UserRoleAssignment
 from app.models.workspace import Workspace
@@ -253,7 +260,7 @@ class AnalyticsRepository:
             select(func.count(Conversation.id)).where(
                 *base,
                 Conversation.created_at >= start_at,
-                Conversation.created_at <= end_at,
+                Conversation.created_at < end_at,
             )
         )
         resolved_in_period = await self._scalar_count(
@@ -261,7 +268,7 @@ class AnalyticsRepository:
                 *base,
                 Conversation.resolved_at.is_not(None),
                 Conversation.resolved_at >= start_at,
-                Conversation.resolved_at <= end_at,
+                Conversation.resolved_at < end_at,
             )
         )
         closed_in_period = await self._scalar_count(
@@ -269,7 +276,7 @@ class AnalyticsRepository:
                 *base,
                 Conversation.closed_at.is_not(None),
                 Conversation.closed_at >= start_at,
-                Conversation.closed_at <= end_at,
+                Conversation.closed_at < end_at,
             )
         )
         ai_resolved = await self._scalar_count(
@@ -277,7 +284,7 @@ class AnalyticsRepository:
                 *base,
                 Conversation.resolved_at.is_not(None),
                 Conversation.resolved_at >= start_at,
-                Conversation.resolved_at <= end_at,
+                Conversation.resolved_at < end_at,
                 Conversation.resolution_type == "ai_verified",
                 Conversation.human_participated.is_(False),
             )
@@ -287,7 +294,7 @@ class AnalyticsRepository:
                 *base,
                 Conversation.resolved_at.is_not(None),
                 Conversation.resolved_at >= start_at,
-                Conversation.resolved_at <= end_at,
+                Conversation.resolved_at < end_at,
                 or_(
                     Conversation.human_participated.is_(True),
                     Conversation.resolution_type != "ai_verified",
@@ -300,7 +307,7 @@ class AnalyticsRepository:
                 Conversation.is_escalated.is_(True),
                 Conversation.escalated_at.is_not(None),
                 Conversation.escalated_at >= start_at,
-                Conversation.escalated_at <= end_at,
+                Conversation.escalated_at < end_at,
             )
         )
         reopened_in_period = await self._scalar_count(
@@ -308,7 +315,7 @@ class AnalyticsRepository:
                 *base,
                 Conversation.reopened_at.is_not(None),
                 Conversation.reopened_at >= start_at,
-                Conversation.reopened_at <= end_at,
+                Conversation.reopened_at < end_at,
             )
         )
         reopen_events_total = await self._scalar_count(
@@ -316,7 +323,16 @@ class AnalyticsRepository:
                 *base,
                 Conversation.reopened_at.is_not(None),
                 Conversation.reopened_at >= start_at,
-                Conversation.reopened_at <= end_at,
+                Conversation.reopened_at < end_at,
+            )
+        )
+        reopened_without_counter = await self._scalar_count(
+            select(func.count(Conversation.id)).where(
+                *base,
+                Conversation.reopened_at.is_not(None),
+                Conversation.reopened_at >= start_at,
+                Conversation.reopened_at < end_at,
+                Conversation.reopen_count == 0,
             )
         )
 
@@ -337,7 +353,7 @@ class AnalyticsRepository:
             select(func.count(Conversation.id)).where(
                 *base,
                 Conversation.created_at >= start_at,
-                Conversation.created_at <= end_at,
+                Conversation.created_at < end_at,
                 Conversation.ai_participated.is_(True),
             )
         )
@@ -345,7 +361,7 @@ class AnalyticsRepository:
             select(func.count(Conversation.id)).where(
                 *base,
                 Conversation.created_at >= start_at,
-                Conversation.created_at <= end_at,
+                Conversation.created_at < end_at,
                 Conversation.human_participated.is_(True),
             )
         )
@@ -357,7 +373,7 @@ class AnalyticsRepository:
                 .where(
                     *base,
                     Conversation.created_at >= start_at,
-                    Conversation.created_at <= end_at,
+                    Conversation.created_at < end_at,
                 )
                 .group_by(Conversation.channel)
             )
@@ -368,7 +384,7 @@ class AnalyticsRepository:
                 .where(
                     *base,
                     Conversation.created_at >= start_at,
-                    Conversation.created_at <= end_at,
+                    Conversation.created_at < end_at,
                 )
                 .group_by(Conversation.status)
             )
@@ -379,7 +395,7 @@ class AnalyticsRepository:
                 .where(
                     *base,
                     Conversation.created_at >= start_at,
-                    Conversation.created_at <= end_at,
+                    Conversation.created_at < end_at,
                 )
                 .group_by(Conversation.priority)
             )
@@ -399,7 +415,7 @@ class AnalyticsRepository:
                 .where(
                     *base,
                     Conversation.created_at >= start_at,
-                    Conversation.created_at <= end_at,
+                    Conversation.created_at < end_at,
                 )
                 .group_by(ConversationTag.name)
                 .order_by(func.count(func.distinct(Conversation.id)).desc())
@@ -417,6 +433,7 @@ class AnalyticsRepository:
             "escalated_in_period": escalated_in_period,
             "reopened_in_period": reopened_in_period,
             "reopen_events_total": reopen_events_total,
+            "reopened_without_counter": reopened_without_counter,
             "open_current": open_current,
             "pending_current": pending_current,
             "unassigned_active": unassigned_active,
@@ -454,7 +471,7 @@ class AnalyticsRepository:
                     select(Conversation.created_at).where(
                         *base,
                         Conversation.created_at >= start_at,
-                        Conversation.created_at <= end_at,
+                        Conversation.created_at < end_at,
                     )
                 )
             ).all()
@@ -467,7 +484,7 @@ class AnalyticsRepository:
                         *base,
                         Conversation.resolved_at.is_not(None),
                         Conversation.resolved_at >= start_at,
-                        Conversation.resolved_at <= end_at,
+                        Conversation.resolved_at < end_at,
                     )
                 )
             ).all()
@@ -481,7 +498,7 @@ class AnalyticsRepository:
                         *base,
                         Conversation.reopened_at.is_not(None),
                         Conversation.reopened_at >= start_at,
-                        Conversation.reopened_at <= end_at,
+                        Conversation.reopened_at < end_at,
                     )
                 )
             ).all()
@@ -496,7 +513,7 @@ class AnalyticsRepository:
                         Conversation.is_escalated.is_(True),
                         Conversation.escalated_at.is_not(None),
                         Conversation.escalated_at >= start_at,
-                        Conversation.escalated_at <= end_at,
+                        Conversation.escalated_at < end_at,
                     )
                 )
             ).all()
@@ -540,7 +557,7 @@ class AnalyticsRepository:
                         Conversation.first_customer_message_at.is_not(None),
                         Conversation.first_human_response_at.is_not(None),
                         Conversation.first_human_response_at >= start_at,
-                        Conversation.first_human_response_at <= end_at,
+                        Conversation.first_human_response_at < end_at,
                     )
                 )
             ).all()
@@ -573,7 +590,7 @@ class AnalyticsRepository:
                         *base,
                         Conversation.first_customer_message_at.is_not(None),
                         ai_first_subq.c.first_ai_at >= start_at,
-                        ai_first_subq.c.first_ai_at <= end_at,
+                        ai_first_subq.c.first_ai_at < end_at,
                     )
                 )
             ).all()
@@ -588,7 +605,7 @@ class AnalyticsRepository:
                         *base,
                         Conversation.resolved_at.is_not(None),
                         Conversation.resolved_at >= start_at,
-                        Conversation.resolved_at <= end_at,
+                        Conversation.resolved_at < end_at,
                     )
                 )
             ).all()
@@ -629,7 +646,7 @@ class AnalyticsRepository:
             organization_id=organization_id,
             priority=priority,
             category=category,
-            agent_user_id=agent_user_id,
+            agent_user_id=None,
         )
         s_conds: list[Any] = [SlaExecutionRecord.organization_id == organization_id]
         if sla_policy_id is not None:
@@ -655,6 +672,7 @@ class AnalyticsRepository:
                 SlaExecutionRecord.warning_triggered_at,
                 Ticket.priority,
                 Ticket.assigned_user_id,
+                Ticket.id,
             )
             .select_from(SlaExecutionRecord)
             .join(Ticket, Ticket.id == SlaExecutionRecord.ticket_id)
@@ -662,6 +680,27 @@ class AnalyticsRepository:
         )
         rows = (await self.session.execute(stmt)).all()
 
+        ticket_history_rows = list(
+            (
+                await self.session.execute(
+                    select(
+                        TicketAssignmentHistory.ticket_id,
+                        TicketAssignmentHistory.created_at,
+                        TicketAssignmentHistory.previous_assigned_user_id,
+                        TicketAssignmentHistory.new_assigned_user_id,
+                    )
+                    .where(TicketAssignmentHistory.organization_id == organization_id)
+                    .order_by(TicketAssignmentHistory.created_at.asc())
+                )
+            ).all()
+        )
+
+        esc_t_conds = _ticket_filters(
+            organization_id=organization_id,
+            priority=priority,
+            category=category,
+            agent_user_id=agent_user_id,
+        )
         esc_stmt = (
             select(
                 EscalationExecution.id,
@@ -676,10 +715,10 @@ class AnalyticsRepository:
                 SlaExecutionRecord.id == EscalationExecution.sla_execution_id,
             )
             .where(
-                *t_conds,
+                *esc_t_conds,
                 EscalationExecution.organization_id == organization_id,
                 EscalationExecution.created_at >= start_at,
-                EscalationExecution.created_at <= end_at,
+                EscalationExecution.created_at < end_at,
                 *(
                     [SlaExecutionRecord.policy_id == sla_policy_id]
                     if sla_policy_id is not None
@@ -692,6 +731,7 @@ class AnalyticsRepository:
         return {
             "lifetime_clocks": lifetime_clocks,
             "clock_rows": rows,
+            "ticket_history_rows": ticket_history_rows,
             "escalation_rows": esc_rows,
         }
 
@@ -720,6 +760,7 @@ class AnalyticsRepository:
         conv_rows = (
             await self.session.execute(
                 select(
+                    Conversation.id,
                     Conversation.assigned_user_id,
                     Conversation.resolved_by_user_id,
                     Conversation.status,
@@ -732,9 +773,44 @@ class AnalyticsRepository:
             )
         ).all()
 
+        conv_history_rows = list(
+            (
+                await self.session.execute(
+                    select(
+                        ConversationAssignmentHistory.conversation_id,
+                        ConversationAssignmentHistory.created_at,
+                        ConversationAssignmentHistory.previous_assigned_user_id,
+                        ConversationAssignmentHistory.new_assigned_user_id,
+                    )
+                    .where(ConversationAssignmentHistory.organization_id == organization_id)
+                    .order_by(ConversationAssignmentHistory.created_at.asc())
+                )
+            ).all()
+        )
+
+        agent_public_msgs = list(
+            (
+                await self.session.execute(
+                    select(
+                        ConversationMessage.conversation_id,
+                        ConversationMessage.sender_user_id,
+                        ConversationMessage.created_at,
+                    )
+                    .where(
+                        ConversationMessage.organization_id == organization_id,
+                        ConversationMessage.sender_type == "agent",
+                        ConversationMessage.visibility == "public",
+                        ConversationMessage.sender_user_id.is_not(None),
+                    )
+                    .order_by(ConversationMessage.created_at.asc())
+                )
+            ).all()
+        )
+
         ticket_rows = (
             await self.session.execute(
                 select(
+                    Ticket.id,
                     Ticket.assigned_user_id,
                     Ticket.resolved_by_user_id,
                     Ticket.status,
@@ -744,9 +820,25 @@ class AnalyticsRepository:
             )
         ).all()
 
+        ticket_history_rows = list(
+            (
+                await self.session.execute(
+                    select(
+                        TicketAssignmentHistory.ticket_id,
+                        TicketAssignmentHistory.created_at,
+                        TicketAssignmentHistory.previous_assigned_user_id,
+                        TicketAssignmentHistory.new_assigned_user_id,
+                    )
+                    .where(TicketAssignmentHistory.organization_id == organization_id)
+                    .order_by(TicketAssignmentHistory.created_at.asc())
+                )
+            ).all()
+        )
+
         sla_rows = (
             await self.session.execute(
                 select(
+                    Ticket.id,
                     Ticket.assigned_user_id,
                     SlaExecutionRecord.state,
                     SlaExecutionRecord.completed_at,
@@ -760,7 +852,10 @@ class AnalyticsRepository:
 
         return {
             "conv_rows": conv_rows,
+            "conv_history_rows": conv_history_rows,
+            "agent_public_msgs": agent_public_msgs,
             "ticket_rows": ticket_rows,
+            "ticket_history_rows": ticket_history_rows,
             "sla_rows": sla_rows,
         }
 
@@ -819,7 +914,7 @@ class AnalyticsRepository:
                         SlaExecutionRecord.organization_id == organization_id,
                         SlaExecutionRecord.breached_at.is_not(None),
                         SlaExecutionRecord.breached_at >= start_at,
-                        SlaExecutionRecord.breached_at <= end_at,
+                        SlaExecutionRecord.breached_at < end_at,
                     )
                 )
             ).all()
@@ -850,7 +945,7 @@ class AnalyticsRepository:
         event_conds: list[Any] = [
             AIExecutionEvent.organization_id == organization_id,
             AIExecutionEvent.created_at >= start_at,
-            AIExecutionEvent.created_at <= end_at,
+            AIExecutionEvent.created_at < end_at,
         ]
         if ai_context:
             event_conds.append(AIExecutionEvent.source_context == ai_context)
@@ -873,7 +968,7 @@ class AnalyticsRepository:
         draft_conds: list[Any] = [
             ConversationAIDraft.organization_id == organization_id,
             ConversationAIDraft.created_at >= start_at,
-            ConversationAIDraft.created_at <= end_at,
+            ConversationAIDraft.created_at < end_at,
         ]
         if ai_context and ai_context != "inbox_ai_suggest":
             draft_rows: list[Any] = []
@@ -984,7 +1079,7 @@ class AnalyticsRepository:
         job_conds: list[Any] = [
             KnowledgeIngestionJob.organization_id == organization_id,
             KnowledgeIngestionJob.created_at >= start_at,
-            KnowledgeIngestionJob.created_at <= end_at,
+            KnowledgeIngestionJob.created_at < end_at,
         ]
         if filter_collection_id is not None or inaccessible_col_ids:
             if not permitted_src_ids:
@@ -1015,7 +1110,7 @@ class AnalyticsRepository:
         log_conds: list[Any] = [
             KnowledgeRetrievalLog.organization_id == organization_id,
             KnowledgeRetrievalLog.created_at >= start_at,
-            KnowledgeRetrievalLog.created_at <= end_at,
+            KnowledgeRetrievalLog.created_at < end_at,
         ]
         if filter_collection_id is not None:
             log_conds.append(KnowledgeRetrievalLog.collection_id == filter_collection_id)
@@ -1122,7 +1217,7 @@ class AnalyticsRepository:
             .where(
                 *base,
                 Conversation.created_at >= start_at,
-                Conversation.created_at <= end_at,
+                Conversation.created_at < end_at,
             )
             .order_by(Conversation.created_at.desc())
             .limit(limit)
@@ -1166,7 +1261,7 @@ class AnalyticsRepository:
             .where(
                 *base,
                 Ticket.created_at >= start_at,
-                Ticket.created_at <= end_at,
+                Ticket.created_at < end_at,
             )
             .order_by(Ticket.created_at.desc())
             .limit(limit)
@@ -1180,6 +1275,7 @@ class AnalyticsRepository:
         start_at: datetime,
         end_at: datetime,
         priority: str | None = None,
+        category: str | None = None,
         agent_user_id: UUID | None = None,
         sla_policy_id: UUID | None = None,
         limit: int = 5000,
@@ -1187,12 +1283,13 @@ class AnalyticsRepository:
         t_conds = _ticket_filters(
             organization_id=organization_id,
             priority=priority,
+            category=category,
             agent_user_id=agent_user_id,
         )
         s_conds: list[Any] = [
             SlaExecutionRecord.organization_id == organization_id,
             SlaExecutionRecord.started_at >= start_at,
-            SlaExecutionRecord.started_at <= end_at,
+            SlaExecutionRecord.started_at < end_at,
         ]
         if sla_policy_id is not None:
             s_conds.append(SlaExecutionRecord.policy_id == sla_policy_id)
@@ -1237,33 +1334,33 @@ class AnalyticsRepository:
         convs_period = await self._scalar_count(
             select(func.count(Conversation.id)).where(
                 Conversation.created_at >= start_at,
-                Conversation.created_at <= end_at,
+                Conversation.created_at < end_at,
             )
         )
         tickets_period = await self._scalar_count(
             select(func.count(Ticket.id)).where(
                 Ticket.archived_at.is_(None),
                 Ticket.created_at >= start_at,
-                Ticket.created_at <= end_at,
+                Ticket.created_at < end_at,
             )
         )
         sla_breaches_period = await self._scalar_count(
             select(func.count(SlaExecutionRecord.id)).where(
                 SlaExecutionRecord.breached_at.is_not(None),
                 SlaExecutionRecord.breached_at >= start_at,
-                SlaExecutionRecord.breached_at <= end_at,
+                SlaExecutionRecord.breached_at < end_at,
             )
         )
         ai_exec_period = await self._scalar_count(
             select(func.count(AIExecutionEvent.id)).where(
                 AIExecutionEvent.created_at >= start_at,
-                AIExecutionEvent.created_at <= end_at,
+                AIExecutionEvent.created_at < end_at,
             )
         )
         ai_failed_period = await self._scalar_count(
             select(func.count(AIExecutionEvent.id)).where(
                 AIExecutionEvent.created_at >= start_at,
-                AIExecutionEvent.created_at <= end_at,
+                AIExecutionEvent.created_at < end_at,
                 AIExecutionEvent.status == "failed",
             )
         )
@@ -1276,7 +1373,7 @@ class AnalyticsRepository:
         ingestion_failed = await self._scalar_count(
             select(func.count(KnowledgeIngestionJob.id)).where(
                 KnowledgeIngestionJob.created_at >= start_at,
-                KnowledgeIngestionJob.created_at <= end_at,
+                KnowledgeIngestionJob.created_at < end_at,
                 KnowledgeIngestionJob.status == "failed",
             )
         )

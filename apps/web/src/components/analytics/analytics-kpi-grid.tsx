@@ -17,7 +17,9 @@ export function AnalyticsKpiGrid({ metrics, previousLabel }: AnalyticsKpiGridPro
   return (
     <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
       {metrics.map((metric) => {
-        const isAvailable = metric.data_status === "available" && metric.value !== null;
+        const isPartial = metric.data_status === "partial" && metric.value !== null;
+        const isAvailable =
+          (metric.data_status === "available" || isPartial) && metric.value !== null;
         const deltaPositive = (metric.delta ?? 0) > 0;
         const deltaNegative = (metric.delta ?? 0) < 0;
         const isGood =
@@ -55,12 +57,19 @@ export function AnalyticsKpiGrid({ metrics, previousLabel }: AnalyticsKpiGridPro
 
               <div className="mt-2 flex items-baseline gap-2">
                 {isAvailable ? (
-                  <span className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
-                    {metric.formatted_value ?? String(metric.value)}
-                  </span>
+                  <>
+                    <span className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+                      {metric.formatted_value ?? String(metric.value)}
+                    </span>
+                    {isPartial && (
+                      <span className="inline-flex items-center rounded-md bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+                        Partial
+                      </span>
+                    )}
+                  </>
                 ) : (
                   <span className="inline-flex items-center rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-500 dark:bg-slate-800 dark:text-slate-400">
-                    Unavailable
+                    {metric.data_status === "restricted" ? "Restricted" : "Unavailable"}
                   </span>
                 )}
               </div>

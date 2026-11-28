@@ -19,7 +19,7 @@ AnalyticsDatePreset = Literal[
     "custom",
 ]
 AnalyticsBucketGranularity = Literal["hour", "day"]
-AnalyticsMetricStatus = Literal["available", "unavailable", "restricted"]
+AnalyticsMetricStatus = Literal["available", "unavailable", "partial", "restricted"]
 AnalyticsDeltaDirection = Literal["up", "down", "flat", "unavailable"]
 AnalyticsReportKey = Literal[
     "conversations",

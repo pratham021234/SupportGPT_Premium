@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import csv
+import io
 from collections.abc import AsyncIterator
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -25,6 +27,7 @@ from app.models.dashboard_events import AIExecutionEvent
 from app.models.inbox import (
     Conversation,
     ConversationAIDraft,
+    ConversationAssignmentHistory,
     ConversationMessage,
     ConversationTag,
     ConversationTagLink,
@@ -47,12 +50,17 @@ from app.models.tickets import (
     SlaExecutionRecord,
     SlaPolicy,
     Ticket,
+    TicketAssignmentHistory,
 )
 from app.models.user import User
 from app.models.user_role_assignment import UserRoleAssignment
 from app.models.workspace import Workspace
-from app.services import email_service
-from app.services.analytics_service import resolve_analytics_window
+from app.services import dashboard_cache, email_service
+from app.services.analytics_service import (
+    _csv_safe,
+    _init_buckets,
+    resolve_analytics_window,
+)
 from app.services.email_service import EmailDeliveryResult
 from app.services.rbac_seed import ensure_rbac_seeded
 
@@ -889,3 +897,617 @@ async def test_analytics_tenant_isolation_metrics_acl_and_csv_safety(
     csv_kn = await owner_a.get("/api/v1/analytics/export/knowledge?preset=7d")
     assert csv_kn.status_code == 200
     assert "'=PUBLIC_GAP_QUERY" in csv_kn.text
+
+
+@pytest.mark.asyncio
+async def test_audit_agent_reassignment_historical_attribution_and_reopen_cycles(
+    analytics_env: dict[str, Any],
+) -> None:
+    """Historical FRT, resolutions, and SLA outcomes stay attributed to the actor at event time."""
+    owner, profile = await _register_owner(
+        analytics_env,
+        email="owner_attr@corp.example",
+        full_name="Owner Attr",
+        org_name="Attribution Corp",
+    )
+    org_id = UUID(profile["current_organization"]["id"])
+    agent_a_uid, _ = await _add_member_with_role(
+        analytics_env,
+        organization_id=org_id,
+        email="agent_one@corp.example",
+        full_name="Agent One",
+        role_slug="support_agent",
+    )
+    agent_b_uid, _ = await _add_member_with_role(
+        analytics_env,
+        organization_id=org_id,
+        email="agent_two@corp.example",
+        full_name="Agent Two",
+        role_slug="support_agent",
+    )
+
+    now = datetime.now(UTC)
+    p1_start = now - timedelta(days=4)
+    p1_reply = p1_start + timedelta(seconds=90)
+    p1_resolve = p1_start + timedelta(minutes=20)
+    p2_reopen = now - timedelta(days=1)
+    p2_reassign = p2_reopen + timedelta(minutes=5)
+    p2_breach = now - timedelta(hours=4)
+
+    async with analytics_env["session_factory"]() as db:
+        cust = Customer(
+            organization_id=org_id,
+            display_name="Reassigned Customer",
+            email="reassigned@cust.example",
+        )
+        db.add(cust)
+        await db.flush()
+
+        # C1: Period 1 -> A handles & resolves; Period 2 -> reopened & reassigned to B
+        c1 = Conversation(
+            organization_id=org_id,
+            customer_id=cust.id,
+            sequence_number=101,
+            reference_code="CONV-ATTR-1",
+            channel="widget",
+            status="open",
+            priority="high",
+            assigned_user_id=agent_b_uid,
+            resolved_by_user_id=None,
+            first_customer_message_at=p1_start,
+            first_human_response_at=p1_reply,
+            resolved_at=None,
+            reopened_at=p2_reopen,
+            reopen_count=1,
+            created_at=p1_start,
+        )
+        # C2: Multi-agent public collaboration (both A and B replied publicly)
+        c2 = Conversation(
+            organization_id=org_id,
+            customer_id=cust.id,
+            sequence_number=102,
+            reference_code="CONV-ATTR-2",
+            channel="widget",
+            status="resolved",
+            priority="medium",
+            assigned_user_id=agent_b_uid,
+            resolved_by_user_id=agent_b_uid,
+            first_customer_message_at=p2_reopen,
+            first_human_response_at=p2_reopen + timedelta(seconds=60),
+            resolved_at=p2_reopen + timedelta(minutes=15),
+            created_at=p2_reopen,
+        )
+        # Pre-analytics legacy reopened row (reopened_at present, reopen_count=0)
+        c3 = Conversation(
+            organization_id=org_id,
+            customer_id=cust.id,
+            sequence_number=103,
+            reference_code="CONV-ATTR-LEGACY",
+            channel="email",
+            status="open",
+            priority="low",
+            assigned_user_id=None,
+            reopened_at=p2_reopen,
+            reopen_count=0,
+            created_at=p1_start,
+        )
+        db.add_all([c1, c2, c3])
+        await db.flush()
+
+        db.add_all(
+            [
+                ConversationAssignmentHistory(
+                    organization_id=org_id,
+                    conversation_id=c1.id,
+                    action="assign",
+                    previous_assigned_user_id=None,
+                    new_assigned_user_id=agent_a_uid,
+                    created_at=p1_start,
+                ),
+                ConversationAssignmentHistory(
+                    organization_id=org_id,
+                    conversation_id=c1.id,
+                    action="reassign",
+                    previous_assigned_user_id=agent_a_uid,
+                    new_assigned_user_id=agent_b_uid,
+                    created_at=p2_reassign,
+                ),
+                ConversationMessage(
+                    organization_id=org_id,
+                    conversation_id=c1.id,
+                    message_sequence=1,
+                    sender_type="customer",
+                    body="Customer opening question",
+                    visibility="public",
+                    created_at=p1_start,
+                ),
+                ConversationMessage(
+                    organization_id=org_id,
+                    conversation_id=c1.id,
+                    message_sequence=2,
+                    sender_type="agent",
+                    sender_user_id=agent_a_uid,
+                    body="Agent One public reply",
+                    visibility="public",
+                    created_at=p1_reply,
+                ),
+                ConversationMessage(
+                    organization_id=org_id,
+                    conversation_id=c2.id,
+                    message_sequence=1,
+                    sender_type="agent",
+                    sender_user_id=agent_a_uid,
+                    body="Agent One triage reply on C2",
+                    visibility="public",
+                    created_at=p2_reopen + timedelta(seconds=60),
+                ),
+                ConversationMessage(
+                    organization_id=org_id,
+                    conversation_id=c2.id,
+                    message_sequence=2,
+                    sender_type="agent",
+                    sender_user_id=agent_b_uid,
+                    body="Agent Two closing reply on C2",
+                    visibility="public",
+                    created_at=p2_reopen + timedelta(minutes=10),
+                ),
+            ]
+        )
+
+        # Ticket T1: A owns Period 1 SLA completion, then B gets reassigned before Period 2 breach
+        pol = SlaPolicy(
+            organization_id=org_id,
+            name="Attribution Policy",
+            first_response_minutes=30,
+            resolution_minutes=60,
+        )
+        db.add(pol)
+        await db.flush()
+
+        t1 = Ticket(
+            organization_id=org_id,
+            customer_id=cust.id,
+            sequence_number=101,
+            reference_code="TKT-ATTR-1",
+            subject="Reassigned Ticket",
+            description="SLA attribution test",
+            status="open",
+            priority="high",
+            category="billing",
+            source="inbox",
+            assigned_user_id=agent_b_uid,
+            created_at=p1_start,
+        )
+        db.add(t1)
+        await db.flush()
+
+        db.add_all(
+            [
+                TicketAssignmentHistory(
+                    organization_id=org_id,
+                    ticket_id=t1.id,
+                    action="initial_assign",
+                    previous_assigned_user_id=None,
+                    new_assigned_user_id=agent_a_uid,
+                    created_at=p1_start,
+                ),
+                TicketAssignmentHistory(
+                    organization_id=org_id,
+                    ticket_id=t1.id,
+                    action="reassign",
+                    previous_assigned_user_id=agent_a_uid,
+                    new_assigned_user_id=agent_b_uid,
+                    created_at=p2_reassign,
+                ),
+                SlaExecutionRecord(
+                    organization_id=org_id,
+                    ticket_id=t1.id,
+                    clock_type="first_response",
+                    cycle_number=1,
+                    policy_id=pol.id,
+                    policy_name=pol.name,
+                    timing_mode="calendar",
+                    target_minutes=30,
+                    started_at=p1_start,
+                    active_since_at=p1_start,
+                    warning_at=p1_start + timedelta(minutes=24),
+                    calculated_due_at=p1_start + timedelta(minutes=30),
+                    completed_at=p1_resolve,
+                    state="completed",
+                ),
+                SlaExecutionRecord(
+                    organization_id=org_id,
+                    ticket_id=t1.id,
+                    clock_type="resolution",
+                    cycle_number=1,
+                    policy_id=pol.id,
+                    policy_name=pol.name,
+                    timing_mode="calendar",
+                    target_minutes=60,
+                    started_at=p1_start,
+                    active_since_at=p1_start,
+                    warning_at=p2_reopen,
+                    calculated_due_at=p2_breach,
+                    breached_at=p2_breach,
+                    state="breached",
+                ),
+            ]
+        )
+        await db.commit()
+
+    # Check Agents endpoint over 7d:
+    ag_resp = await owner.get("/api/v1/analytics/agents?preset=7d")
+    assert ag_resp.status_code == 200
+    by_uid = {a["agent_user_id"]: a for a in ag_resp.json()["agents"]}
+    a1 = by_uid[str(agent_a_uid)]
+    a2 = by_uid[str(agent_b_uid)]
+
+    # Agent One kept Period 1 FRT (avg 75s) and SLA Met = 1 (never stolen by Agent Two)
+    assert a1["first_human_response_avg_seconds"] == 75.0
+    assert a1["sla_met_count"] == 1
+    assert a1["sla_breached_count"] == 0
+    assert a1["conversations_active_in_period"] == 2
+    assert a1["assigned_conversations_open"] == 0
+
+    # Agent Two received reassignment & breached Period 2 SLA, did NOT get A's FRT or SLA Met!
+    assert a2["first_human_response_avg_seconds"] is None
+    assert a2["sla_met_count"] == 0
+    assert a2["sla_breached_count"] == 1
+    assert a2["conversations_resolved_in_period"] == 1
+    assert a2["assigned_conversations_open"] == 1
+    assert a2["conversations_active_in_period"] == 2
+
+    # Check SLA endpoint historical attribution by_agent & filter parity
+    sla_a1 = await owner.get(f"/api/v1/analytics/sla?preset=7d&agent_user_id={agent_a_uid}")
+    assert sla_a1.status_code == 200
+    sla_a1_m = {m["key"]: m for m in sla_a1.json()["metrics"]}
+    assert sla_a1_m["sla_compliance_percent"]["value"] == 100.0
+    assert sla_a1_m["sla_breaches_count"]["value"] == 0
+
+    # Check Performance endpoint partial reopen honesty flag for c3
+    perf = await owner.get("/api/v1/analytics/performance?preset=7d")
+    assert perf.status_code == 200
+    reo_m = next(m for m in perf.json()["metrics"] if m["key"] == "reopened_conversations_count")
+    assert reo_m["data_status"] == "partial"
+    assert reo_m["value"] == 2
+
+
+def test_audit_timezone_dst_month_year_and_half_open_boundaries() -> None:
+    """DST spring-forward/fall-back, Tokyo fixed offset, fallback UTC, Dec->Jan & [start, end)."""
+    # 1. Invalid timezone gracefully falls back to UTC
+    win_bad, tz_bad = resolve_analytics_window(
+        preset="yesterday",
+        timezone_name="Invalid/Timezone",
+        now_utc=datetime(2026, 6, 15, 12, 0, tzinfo=UTC),
+    )
+    assert win_bad.timezone == "UTC"
+    assert str(tz_bad) == "UTC"
+    assert win_bad.start_at == datetime(2026, 6, 14, 0, 0, tzinfo=UTC)
+    assert win_bad.end_at == datetime(2026, 6, 15, 0, 0, tzinfo=UTC)
+
+    # 2. DST Spring Forward in America/New_York: 2026-03-08 is a 23-hour day (05:00Z -> 04:00Z)
+    win_sf, tz_ny = resolve_analytics_window(
+        preset="yesterday",
+        timezone_name="America/New_York",
+        now_utc=datetime(2026, 3, 9, 12, 0, tzinfo=UTC),
+    )
+    assert win_sf.start_at == datetime(2026, 3, 8, 5, 0, tzinfo=UTC)
+    assert win_sf.end_at == datetime(2026, 3, 9, 4, 0, tzinfo=UTC)
+    assert (win_sf.end_at - win_sf.start_at) == timedelta(hours=23)
+    order_sf, _ = _init_buckets(win_sf, tz_ny, ("c",))
+    assert len(order_sf) == 23
+
+    # 3. DST Fall Back in America/New_York: 2026-11-01 is a 25-hour day (04:00Z -> 05:00Z)
+    win_fb, _ = resolve_analytics_window(
+        preset="yesterday",
+        timezone_name="America/New_York",
+        now_utc=datetime(2026, 11, 2, 12, 0, tzinfo=UTC),
+    )
+    assert win_fb.start_at == datetime(2026, 11, 1, 4, 0, tzinfo=UTC)
+    assert win_fb.end_at == datetime(2026, 11, 2, 5, 0, tzinfo=UTC)
+    assert (win_fb.end_at - win_fb.start_at) == timedelta(hours=25)
+    order_fb, _ = _init_buckets(win_fb, tz_ny, ("c",))
+    assert len(order_fb) == 25
+
+    # 4. Fixed-offset Asia/Tokyo (no DST, UTC+9): last_month Dec -> Jan year rollover
+    win_nyr, tz_tokyo = resolve_analytics_window(
+        preset="last_month",
+        timezone_name="Asia/Tokyo",
+        now_utc=datetime(2026, 1, 10, 6, 0, tzinfo=UTC),
+    )
+    assert str(tz_tokyo) == "Asia/Tokyo"
+    assert win_nyr.start_date == date(2025, 12, 1)
+    assert win_nyr.end_date == date(2025, 12, 31)
+    assert win_nyr.start_at == datetime(2025, 11, 30, 15, 0, tzinfo=UTC)
+    assert win_nyr.end_at == datetime(2025, 12, 31, 15, 0, tzinfo=UTC)
+    assert win_nyr.previous_start_at == datetime(2025, 10, 31, 15, 0, tzinfo=UTC)
+    assert win_nyr.previous_end_at == datetime(2025, 11, 30, 15, 0, tzinfo=UTC)
+
+    # 5. Half-open boundary test: custom 2026-11-26..2026-11-26 NY ends strictly < 2026-11-27 05:00Z
+    win_half, _ = resolve_analytics_window(
+        preset="custom",
+        timezone_name="America/New_York",
+        start_date=date(2026, 11, 26),
+        end_date=date(2026, 11, 26),
+    )
+    assert win_half.start_at == datetime(2026, 11, 26, 5, 0, tzinfo=UTC)
+    assert win_half.end_at == datetime(2026, 11, 27, 5, 0, tzinfo=UTC)
+    assert win_half.previous_end_at == win_half.start_at
+
+
+class _FakeRedisPipe:
+    def __init__(self, store: dict[str, str]) -> None:
+        self._store = store
+        self._ops: list[tuple[str, str]] = []
+
+    def incr(self, key: str) -> _FakeRedisPipe:
+        self._ops.append(("incr", key))
+        return self
+
+    def expire(self, _key: str, _ttl: int) -> _FakeRedisPipe:
+        return self
+
+    async def execute(self) -> list[Any]:
+        res: list[Any] = []
+        for op, key in self._ops:
+            if op == "incr":
+                nxt = int(self._store.get(key, "0")) + 1
+                self._store[key] = str(nxt)
+                res.append(nxt)
+        return res
+
+
+class _FakeRedis:
+    def __init__(self) -> None:
+        self.store: dict[str, str] = {}
+
+    async def get(self, key: str) -> str | None:
+        return self.store.get(key)
+
+    async def set(self, key: str, value: str, ex: int | None = None) -> bool:
+        _ = ex
+        self.store[key] = value
+        return True
+
+    def pipeline(self) -> _FakeRedisPipe:
+        return _FakeRedisPipe(self.store)
+
+
+@pytest.mark.asyncio
+async def test_audit_cache_isolation_across_permissions_and_timezones(
+    analytics_env: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Permission updates, cross-role calls, and timezone updates never reuse stale cache keys."""
+    analytics_env["settings"].REDIS_URL = "redis://localhost:6379/0"
+    fake_redis = _FakeRedis()
+    monkeypatch.setattr(dashboard_cache, "get_redis", lambda: fake_redis)
+    monkeypatch.setattr(dashboard_cache, "init_redis", lambda _s: fake_redis)
+
+    owner_client, profile = await _register_owner(
+        analytics_env,
+        email="cache_owner@corp.example",
+        full_name="Cache Owner",
+        org_name="Cache Corp",
+    )
+    org_id = UUID(profile["current_organization"]["id"])
+    _, ai_client = await _add_member_with_role(
+        analytics_env,
+        organization_id=org_id,
+        email="cache_ai@corp.example",
+        full_name="Cache AI",
+        role_slug="ai_knowledge_manager",
+    )
+
+    # First owner overview populates cache, second hits cache
+    ov1 = await owner_client.get("/api/v1/analytics/overview?preset=7d")
+    assert ov1.status_code == 200
+    assert ov1.json()["cache_hit"] is False
+    assert set(ov1.json()["permitted_sections"]) == {
+        "conversations",
+        "performance",
+        "tickets",
+        "sla",
+        "agents",
+        "ai",
+        "knowledge",
+    }
+
+    ov2 = await owner_client.get("/api/v1/analytics/overview?preset=7d")
+    assert ov2.status_code == 200
+    assert ov2.json()["cache_hit"] is True
+
+    # AI Manager MUST miss owner cache & disclose zero SLA/ticket sections
+    ai_ov = await ai_client.get("/api/v1/analytics/overview?preset=7d")
+    assert ai_ov.status_code == 200
+    assert ai_ov.json()["cache_hit"] is False
+    assert set(ai_ov.json()["permitted_sections"]) == {"ai", "knowledge"}
+    for hidden_key in ("conversations_created", "tickets_created", "sla_compliance_percent"):
+        assert all(k["key"] != hidden_key for k in ai_ov.json()["kpis"])
+
+    # Timezone mutation produces distinct cache key immediately without serving UTC cached payload
+    async with analytics_env["session_factory"]() as db:
+        org_row = await db.scalar(select(Organization).where(Organization.id == org_id))
+        assert org_row is not None
+        org_row.timezone = "Asia/Tokyo"
+        await db.commit()
+
+    ov_tz = await owner_client.get("/api/v1/analytics/overview?preset=7d")
+    assert ov_tz.status_code == 200
+    assert ov_tz.json()["cache_hit"] is False
+    assert ov_tz.json()["window"]["timezone"] == "Asia/Tokyo"
+
+    # Mutating a member's role invalidates org cache version and strips previous permission access
+    async with analytics_env["session_factory"]() as db:
+        ai_user = await db.scalar(select(User).where(User.email == "cache_ai@corp.example"))
+        assert ai_user is not None
+        ai_mem = await db.scalar(
+            select(OrganizationMembership).where(
+                OrganizationMembership.organization_id == org_id,
+                OrganizationMembership.user_id == ai_user.id,
+            )
+        )
+        agent_role = await db.scalar(select(Role).where(Role.slug == "support_agent"))
+        assert ai_mem is not None and agent_role is not None
+        mem_id = ai_mem.id
+        agent_role_id = agent_role.id
+
+    # Fetch /api/v1/auth/me to grab CSRF token for owner role update
+    me_owner = await owner_client.get("/api/v1/auth/me")
+    assert me_owner.status_code == 200
+    csrf_tok = owner_client.cookies.get("supportgpt_csrf_token", "")
+    upd_role = await owner_client.put(
+        f"/api/v1/rbac/members/{mem_id}/roles",
+        json={"role_ids": [str(agent_role_id)]},
+        headers={"Origin": ORIGIN_HEADER, "X-CSRF-Token": csrf_tok},
+    )
+    assert upd_role.status_code == 200
+    assert (await ai_client.get("/api/v1/analytics/overview?preset=7d")).status_code == 403
+    assert (await ai_client.get("/api/v1/analytics/ai?preset=7d")).status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_audit_csv_security_negative_numbers_unicode_quotes_newlines_and_sla_category(
+    analytics_env: dict[str, Any],
+) -> None:
+    """Verify CSV formula escaping, negative numbers, unicode, quotes, newlines, and filters."""
+    # _csv_safe preserves numeric negative values while escaping untrusted string formulas
+    assert _csv_safe(-42.5) == "-42.5"
+    assert _csv_safe(-10) == "-10"
+    assert _csv_safe("-42.5") == "'-42.5"
+    assert _csv_safe("-2+3") == "'-2+3"
+    assert _csv_safe("\t=cmd") == "'\t=cmd"
+    assert _csv_safe("José García — 日本語サポート") == "José García — 日本語サポート"
+
+    owner, profile = await _register_owner(
+        analytics_env,
+        email="csv@corp.example",
+        full_name="CSV Owner",
+        org_name="CSV Security Corp",
+    )
+    org_id = UUID(profile["current_organization"]["id"])
+    other_owner, _ = await _register_owner(
+        analytics_env,
+        email="other@corp.example",
+        full_name="Other Owner",
+        org_name="Other Corp",
+    )
+
+    now = datetime.now(UTC)
+    async with analytics_env["session_factory"]() as db:
+        cust = Customer(
+            organization_id=org_id,
+            display_name='José García, "VIP"\n日本語サポート',
+            email="jose@cust.example",
+        )
+        db.add(cust)
+        await db.flush()
+
+        db.add(
+            Conversation(
+                organization_id=org_id,
+                customer_id=cust.id,
+                sequence_number=1,
+                reference_code="CONV-CSV-1",
+                channel="widget",
+                status="open",
+                priority="high",
+                created_at=now - timedelta(minutes=10),
+            )
+        )
+
+        pol = SlaPolicy(
+            organization_id=org_id,
+            name="SLA Export Pol",
+            first_response_minutes=15,
+            resolution_minutes=60,
+        )
+        db.add(pol)
+        await db.flush()
+
+        t_sec = Ticket(
+            organization_id=org_id,
+            customer_id=cust.id,
+            sequence_number=1,
+            reference_code="TKT-SEC-1",
+            subject="-2+3\nMulti-line",
+            description="Security incident",
+            status="open",
+            priority="urgent",
+            category="security",
+            source="inbox",
+            created_at=now - timedelta(minutes=10),
+        )
+        t_bill = Ticket(
+            organization_id=org_id,
+            customer_id=cust.id,
+            sequence_number=2,
+            reference_code="TKT-BILL-1",
+            subject="Billing question",
+            description="Billing",
+            status="open",
+            priority="medium",
+            category="billing",
+            source="inbox",
+            created_at=now - timedelta(minutes=10),
+        )
+        db.add_all([t_sec, t_bill])
+        await db.flush()
+
+        db.add_all(
+            [
+                SlaExecutionRecord(
+                    organization_id=org_id,
+                    ticket_id=t_sec.id,
+                    clock_type="first_response",
+                    policy_id=pol.id,
+                    policy_name=pol.name,
+                    timing_mode="calendar",
+                    target_minutes=15,
+                    started_at=now - timedelta(minutes=10),
+                    active_since_at=now - timedelta(minutes=10),
+                    warning_at=now,
+                    calculated_due_at=now + timedelta(minutes=5),
+                    state="active",
+                ),
+                SlaExecutionRecord(
+                    organization_id=org_id,
+                    ticket_id=t_bill.id,
+                    clock_type="first_response",
+                    policy_id=pol.id,
+                    policy_name=pol.name,
+                    timing_mode="calendar",
+                    target_minutes=15,
+                    started_at=now - timedelta(minutes=10),
+                    active_since_at=now - timedelta(minutes=10),
+                    warning_at=now,
+                    calculated_due_at=now + timedelta(minutes=5),
+                    state="active",
+                ),
+            ]
+        )
+        await db.commit()
+
+    # Round-trip RFC 4180 CSV parsing validates embedded quotes, commas, newlines, Unicode
+    conv_csv = await owner.get("/api/v1/analytics/export/conversations?preset=7d")
+    assert conv_csv.status_code == 200
+    parsed_conv = list(csv.reader(io.StringIO(conv_csv.text)))
+    assert len(parsed_conv) == 2
+    assert parsed_conv[1][5] == 'José García, "VIP"\n日本語サポート'
+
+    tkt_csv = await owner.get("/api/v1/analytics/export/tickets?preset=7d")
+    parsed_tkt = list(csv.reader(io.StringIO(tkt_csv.text)))
+    sec_row = next(r for r in parsed_tkt[1:] if r[0] == "TKT-SEC-1")
+    assert sec_row[1] == "'-2+3\nMulti-line"
+
+    # SLA export MUST match view filters (category=security excludes TKT-BILL-1)
+    sla_sec_csv = await owner.get("/api/v1/analytics/export/sla?preset=7d&category=security")
+    assert sla_sec_csv.status_code == 200
+    assert "TKT-SEC-1" in sla_sec_csv.text
+    assert "TKT-BILL-1" not in sla_sec_csv.text
+
+    # Cross-tenant owner gets ZERO rows from CSV Security Corp
+    other_csv = await other_owner.get("/api/v1/analytics/export/tickets?preset=7d")
+    assert other_csv.status_code == 200
+    assert "TKT-SEC-1" not in other_csv.text
+    assert "José" not in other_csv.text

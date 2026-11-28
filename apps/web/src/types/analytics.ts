@@ -9,7 +9,7 @@ export type AnalyticsDatePreset =
   | "custom";
 
 export type AnalyticsBucketGranularity = "hour" | "day";
-export type AnalyticsMetricStatus = "available" | "unavailable" | "restricted";
+export type AnalyticsMetricStatus = "available" | "unavailable" | "partial" | "restricted";
 export type AnalyticsDeltaDirection = "up" | "down" | "flat" | "unavailable";
 export type AnalyticsReportKey =
   | "conversations"
