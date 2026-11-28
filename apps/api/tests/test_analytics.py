@@ -1352,10 +1352,10 @@ async def test_audit_cache_isolation_across_permissions_and_timezones(
         mem_id = ai_mem.id
         agent_role_id = agent_role.id
 
-    # Fetch /api/v1/auth/me to grab CSRF token for owner role update
+    # Fetch /api/v1/auth/me and grab exact configured CSRF cookie for owner role update
     me_owner = await owner_client.get("/api/v1/auth/me")
     assert me_owner.status_code == 200
-    csrf_tok = owner_client.cookies.get("supportgpt_csrf_token", "")
+    csrf_tok = owner_client.cookies.get(analytics_env["settings"].CSRF_COOKIE_NAME, "")
     upd_role = await owner_client.put(
         f"/api/v1/rbac/members/{mem_id}/roles",
         json={"role_ids": [str(agent_role_id)]},
