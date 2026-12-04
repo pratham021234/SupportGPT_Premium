@@ -10,7 +10,14 @@ from typing import Any, Literal
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-_ROOT_ENV_PATH = Path(__file__).resolve().parents[4] / ".env"
+# Find the repository-level .env during local development. In the Docker image,
+# apps/api is copied to /app, so the repository root is /app and may have no
+# .env file; keep the fallback inside the API application root.
+_CONFIG_PATH = Path(__file__).resolve()
+_ROOT_ENV_PATH = next(
+    (parent / ".env" for parent in _CONFIG_PATH.parents if (parent / ".env").is_file()),
+    _CONFIG_PATH.parents[2] / ".env",
+)
 
 EnvironmentName = Literal["development", "test", "staging", "production"]
 SameSitePolicy = Literal["lax", "strict", "none"]
@@ -43,7 +50,7 @@ def _parse_string_list(value: Any) -> list[str]:
 
 
 class Settings(BaseSettings):
-    """Strongly-typed application settings validated at startup."""
+    """Strongly-typed application settings."""
 
     model_config = SettingsConfigDict(
         env_file=(".env", str(_ROOT_ENV_PATH)),
