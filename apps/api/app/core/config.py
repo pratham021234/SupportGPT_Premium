@@ -5,12 +5,20 @@ from __future__ import annotations
 import json
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from typing import Any, Literal
 
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-_ROOT_ENV_PATH = Path(__file__).resolve().parents[4] / ".env"
+# Find the repository-level .env during local development. In the Docker image,
+# apps/api is copied to /app, so the repository root is /app and may have no
+# .env file; keep the fallback inside the API application root.
+_CONFIG_PATH = Path(__file__).resolve()
+_ROOT_ENV_PATH = next(
+    (parent / ".env" for parent in _CONFIG_PATH.parents if (parent / ".env").is_file()),
+    _CONFIG_PATH.parents[2] / ".env",
+)
 
 EnvironmentName = Literal["development", "test", "staging", "production"]
 SameSitePolicy = Literal["lax", "strict", "none"]
@@ -44,7 +52,7 @@ def _parse_string_list(value: Any) -> list[str]:
 
 
 class Settings(BaseSettings):
-    """Strongly-typed application settings validated at startup."""
+    """Strongly-typed application settings."""
 
     model_config = SettingsConfigDict(
         env_file=(".env", str(_ROOT_ENV_PATH)),
@@ -111,6 +119,25 @@ class Settings(BaseSettings):
     DATABASE_URL: str = (
         "postgresql+asyncpg://supportgpt:supportgpt_dev_password@localhost:5432/supportgpt"
     )
+
+    @field_validator("DATABASE_URL", mode="before")
+    @classmethod
+    def _normalize_async_database_url(cls, value: Any) -> Any:
+        """Translate libpq sslmode query parameters to asyncpg's ssl parameter."""
+        if not isinstance(value, str) or not value:
+            return value
+        parts = urlsplit(value)
+        query = parse_qsl(parts.query, keep_blank_values=True)
+        # asyncpg does not implement libpq's channel_binding option.
+        # Neon/libpq URLs commonly include it, so discard it for asyncpg.
+        normalized_query = [
+            ("ssl" if key == "sslmode" else key, val)
+            for key, val in query
+            if key != "channel_binding"
+        ]
+        return urlunsplit(
+            (parts.scheme, parts.netloc, parts.path, urlencode(normalized_query), parts.fragment)
+        )
     DATABASE_URL_SYNC: str = (
         "postgresql+psycopg://supportgpt:supportgpt_dev_password@localhost:5432/supportgpt"
     )
