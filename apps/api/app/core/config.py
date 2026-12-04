@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from typing import Any, Literal
 
 from pydantic import Field, SecretStr, field_validator, model_validator
@@ -117,6 +118,22 @@ class Settings(BaseSettings):
     DATABASE_URL: str = (
         "postgresql+asyncpg://supportgpt:supportgpt_dev_password@localhost:5432/supportgpt"
     )
+
+    @field_validator("DATABASE_URL", mode="before")
+    @classmethod
+    def _normalize_async_database_url(cls, value: Any) -> Any:
+        """Translate libpq sslmode query parameters to asyncpg's ssl parameter."""
+        if not isinstance(value, str) or not value:
+            return value
+        parts = urlsplit(value)
+        query = parse_qsl(parts.query, keep_blank_values=True)
+        normalized_query = [
+            ("ssl" if key == "sslmode" else key, val)
+            for key, val in query
+        ]
+        return urlunsplit(
+            (parts.scheme, parts.netloc, parts.path, urlencode(normalized_query), parts.fragment)
+        )
     DATABASE_URL_SYNC: str = (
         "postgresql+psycopg://supportgpt:supportgpt_dev_password@localhost:5432/supportgpt"
     )
