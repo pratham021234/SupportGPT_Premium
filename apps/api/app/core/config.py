@@ -127,9 +127,12 @@ class Settings(BaseSettings):
             return value
         parts = urlsplit(value)
         query = parse_qsl(parts.query, keep_blank_values=True)
+        # asyncpg does not implement libpq's channel_binding option.
+        # Neon/libpq URLs commonly include it, so discard it for asyncpg.
         normalized_query = [
             ("ssl" if key == "sslmode" else key, val)
             for key, val in query
+            if key != "channel_binding"
         ]
         return urlunsplit(
             (parts.scheme, parts.netloc, parts.path, urlencode(normalized_query), parts.fragment)
