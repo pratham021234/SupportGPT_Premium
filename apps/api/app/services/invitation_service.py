@@ -343,13 +343,18 @@ class TeamInvitationService:
             message = f"Sent {sent_count} team invitation(s)."
         elif dev_outbox_count > 0:
             message = (
-                f"Created {len(staged)} invitation(s). SMTP is unconfigured; development preview "
-                "emails were written to apps/api/.dev_outbox."
+                f"Created {len(staged)} invitation(s). Outbound email is unconfigured; development "
+                "preview emails were written to apps/api/.dev_outbox."
+            )
+        elif not self._settings.is_email_delivery_configured:
+            message = (
+                f"Created {len(staged)} invitation(s), but email delivery could not run because "
+                "outbound email delivery is not configured."
             )
         else:
             message = (
-                f"Created {len(staged)} invitation(s), but email delivery could not run because "
-                "outbound SMTP is not configured."
+                f"Created {len(staged)} invitation(s), but email delivery failed. "
+                "You can resend below."
             )
 
         return TeamInvitationBatchResponse(

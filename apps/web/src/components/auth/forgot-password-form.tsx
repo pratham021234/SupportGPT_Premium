@@ -45,35 +45,74 @@ export function ForgotPasswordForm() {
   };
 
   if (response) {
+    const isDeliveryFailed = response.delivery_status === "delivery_failed";
     return (
       <div
-        role="status"
+        role={isDeliveryFailed ? "alert" : "status"}
         aria-live="polite"
         className="shadow-sg-card space-y-5 rounded-2xl border border-line-strong bg-surface p-6 sm:p-9"
       >
         <div className="flex items-start gap-3">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-ok-soft text-ok">
-            <CheckCircle2 className="h-5 w-5" aria-hidden="true" />
+          <div
+            className={cn(
+              "flex h-10 w-10 shrink-0 items-center justify-center rounded-xl",
+              isDeliveryFailed ? "bg-danger-soft text-danger" : "bg-ok-soft text-ok",
+            )}
+          >
+            {isDeliveryFailed ? (
+              <AlertCircle className="h-5 w-5" aria-hidden="true" />
+            ) : (
+              <CheckCircle2 className="h-5 w-5" aria-hidden="true" />
+            )}
           </div>
           <div className="space-y-1">
-            <p className="font-mono text-xs font-medium text-ok uppercase">Request Processed</p>
-            <h2 className="text-xl font-semibold text-ink">Check your email instructions</h2>
+            <p
+              className={cn(
+                "font-mono text-xs font-medium uppercase",
+                isDeliveryFailed ? "text-danger" : "text-ok",
+              )}
+            >
+              {isDeliveryFailed ? "Delivery Failed" : "Request Processed"}
+            </p>
+            <h2 className="text-xl font-semibold text-ink">
+              {isDeliveryFailed
+                ? "Could not deliver password reset email"
+                : "Check your email instructions"}
+            </h2>
           </div>
         </div>
 
-        <p className="text-sm leading-relaxed text-ink-secondary">{response.message}</p>
+        <p className="text-sm leading-relaxed text-ink-secondary">
+          {isDeliveryFailed
+            ? "We could not deliver the password reset email right now. Please try again shortly."
+            : response.message}
+        </p>
 
-        {response.email_delivery_configured === false && (
+        {(response.email_delivery_configured === false ||
+          response.delivery_status === "provider_unconfigured" ||
+          response.delivery_status === "smtp_unconfigured") && (
           <div className="flex items-start gap-2.5 rounded-xl border border-warn/30 bg-warn-soft p-4 text-xs leading-relaxed text-ink">
             <Info className="mt-0.5 h-4 w-4 shrink-0 text-warn" aria-hidden="true" />
-            <span>SMTP is not configured in this environment, so no external email was sent.</span>
+            <span>
+              Outbound email delivery is not configured in this environment, so no external email
+              was sent.
+            </span>
           </div>
         )}
 
-        <div className="border-t border-line pt-4">
+        <div className="flex items-center justify-between border-t border-line pt-4">
           <Link href="/sign-in" className="text-sm font-semibold text-accent hover:underline">
             Return to sign in
           </Link>
+          {isDeliveryFailed && (
+            <button
+              type="button"
+              onClick={() => setResponse(null)}
+              className="text-sm font-semibold text-ink-secondary hover:text-ink hover:underline"
+            >
+              Try again
+            </button>
+          )}
         </div>
       </div>
     );

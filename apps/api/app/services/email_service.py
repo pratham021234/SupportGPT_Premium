@@ -1,4 +1,4 @@
-"""Transactional email abstraction, SMTP delivery, and branded HTML templates."""
+"""Transactional email abstraction, SMTP/Resend HTTPS delivery, and branded HTML templates."""
 
 from __future__ import annotations
 
@@ -11,13 +11,22 @@ from urllib.parse import quote
 from uuid import uuid4
 
 import aiosmtplib
+import httpx
 
 from app.core.config import Settings
 from app.core.logging import get_logger
 
 logger = get_logger(__name__)
 
-EmailDeliveryStatus = Literal["sent", "smtp_unconfigured", "delivery_failed", "dev_outbox"]
+RESEND_EMAILS_ENDPOINT = "https://api.resend.com/emails"
+
+EmailDeliveryStatus = Literal[
+    "sent",
+    "smtp_unconfigured",
+    "provider_unconfigured",
+    "delivery_failed",
+    "dev_outbox",
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,6 +51,40 @@ class EmailProvider(Protocol):
     ) -> EmailDeliveryResult: ...
 
 
+def _format_from_address(from_email: str, from_name: str) -> str:
+    """Format an RFC 5322 sender header without double-wrapping existing display names."""
+    cleaned_email = from_email.strip()
+    if "<" in cleaned_email and ">" in cleaned_email:
+        return cleaned_email
+    cleaned_name = from_name.strip()
+    if cleaned_name:
+        return f"{cleaned_name} <{cleaned_email}>"
+    return cleaned_email
+
+
+def _write_dev_outbox_email(
+    *,
+    recipient: str,
+    subject: str,
+    html_body: str,
+    text_body: str,
+    unconfigured_label: str,
+) -> EmailDeliveryResult:
+    """Development-only local preview writer; strictly forbidden outside development."""
+    outbox_dir = Path(__file__).resolve().parents[2] / ".dev_outbox"
+    outbox_dir.mkdir(parents=True, exist_ok=True)
+    filename = outbox_dir / f"email-{uuid4()}.txt"
+    filename.write_text(
+        f"To: {recipient}\nSubject: {subject}\n\n{text_body}\n\n--- HTML ---\n{html_body}\n",
+        encoding="utf-8",
+    )
+    return EmailDeliveryResult(
+        sent=False,
+        status="dev_outbox",
+        detail=f"Saved preview email to apps/api/.dev_outbox ({unconfigured_label}).",
+    )
+
+
 class SmtpEmailProvider:
     """Async SMTP email sender backed by aiosmtplib."""
 
@@ -61,11 +104,12 @@ class SmtpEmailProvider:
                 self._settings.ENVIRONMENT == "development"
                 and self._settings.DEV_AUTH_OUTBOX_ENABLED
             ):
-                return self._write_dev_outbox(
+                return _write_dev_outbox_email(
                     recipient=recipient,
                     subject=subject,
                     html_body=html_body,
                     text_body=text_body,
+                    unconfigured_label="SMTP not configured",
                 )
             return EmailDeliveryResult(
                 sent=False,
@@ -77,7 +121,10 @@ class SmtpEmailProvider:
         assert self._settings.SMTP_FROM_EMAIL is not None
 
         msg = EmailMessage()
-        msg["From"] = f"{self._settings.SMTP_FROM_NAME} <{self._settings.SMTP_FROM_EMAIL}>"
+        msg["From"] = _format_from_address(
+            self._settings.SMTP_FROM_EMAIL,
+            self._settings.SMTP_FROM_NAME,
+        )
         msg["To"] = recipient
         msg["Subject"] = subject
         msg.set_content(text_body)
@@ -112,7 +159,22 @@ class SmtpEmailProvider:
                 detail=f"SMTP delivery failed ({type(exc).__name__}).",
             )
 
-    def _write_dev_outbox(
+
+class ResendEmailProvider:
+    """Async HTTPS transactional email sender backed by the Resend REST API."""
+
+    def __init__(
+        self,
+        settings: Settings,
+        *,
+        transport: httpx.AsyncBaseTransport | None = None,
+        endpoint_url: str = RESEND_EMAILS_ENDPOINT,
+    ) -> None:
+        self._settings = settings
+        self._transport = transport
+        self._endpoint_url = endpoint_url
+
+    async def send_email(
         self,
         *,
         recipient: str,
@@ -120,19 +182,109 @@ class SmtpEmailProvider:
         html_body: str,
         text_body: str,
     ) -> EmailDeliveryResult:
-        """Development-only local preview writer; strictly forbidden outside development."""
-        outbox_dir = Path(__file__).resolve().parents[2] / ".dev_outbox"
-        outbox_dir.mkdir(parents=True, exist_ok=True)
-        filename = outbox_dir / f"email-{uuid4()}.txt"
-        filename.write_text(
-            f"To: {recipient}\nSubject: {subject}\n\n{text_body}\n\n--- HTML ---\n{html_body}\n",
-            encoding="utf-8",
+        api_key = (
+            self._settings.RESEND_API_KEY.get_secret_value().strip()
+            if self._settings.RESEND_API_KEY is not None
+            else ""
         )
+        from_email = (self._settings.RESEND_FROM_EMAIL or "").strip()
+
+        if not api_key or not from_email:
+            if (
+                self._settings.ENVIRONMENT == "development"
+                and self._settings.DEV_AUTH_OUTBOX_ENABLED
+            ):
+                return _write_dev_outbox_email(
+                    recipient=recipient,
+                    subject=subject,
+                    html_body=html_body,
+                    text_body=text_body,
+                    unconfigured_label="Resend API not configured",
+                )
+            return EmailDeliveryResult(
+                sent=False,
+                status="provider_unconfigured",
+                detail="Resend email delivery is not configured in this environment.",
+            )
+
+        payload: dict[str, object] = {
+            "from": _format_from_address(from_email, self._settings.SMTP_FROM_NAME),
+            "to": [recipient],
+            "subject": subject,
+            "html": html_body,
+        }
+        if text_body and text_body.strip():
+            payload["text"] = text_body
+
+        headers = {
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        }
+
+        try:
+            async with httpx.AsyncClient(
+                timeout=self._settings.EMAIL_HTTP_TIMEOUT_SECONDS,
+                transport=self._transport,
+            ) as client:
+                response = await client.post(
+                    self._endpoint_url,
+                    headers=headers,
+                    json=payload,
+                )
+        except httpx.TimeoutException as exc:
+            logger.error("resend_delivery_timeout", error_type=type(exc).__name__)
+            return EmailDeliveryResult(
+                sent=False,
+                status="delivery_failed",
+                detail="Resend API request timed out.",
+            )
+        except httpx.HTTPError as exc:
+            logger.error("resend_delivery_network_error", error_type=type(exc).__name__)
+            return EmailDeliveryResult(
+                sent=False,
+                status="delivery_failed",
+                detail="Resend API network request failed.",
+            )
+
+        if not (200 <= response.status_code < 300):
+            logger.error("resend_delivery_http_error", status_code=response.status_code)
+            return EmailDeliveryResult(
+                sent=False,
+                status="delivery_failed",
+                detail=f"Resend API rejected request with status {response.status_code}.",
+            )
+
+        try:
+            data = response.json()
+        except ValueError:
+            logger.error("resend_delivery_malformed_json", status_code=response.status_code)
+            return EmailDeliveryResult(
+                sent=False,
+                status="delivery_failed",
+                detail="Resend API returned a malformed response.",
+            )
+
+        email_id = data.get("id") if isinstance(data, dict) else None
+        if not isinstance(email_id, str) or not email_id.strip():
+            logger.error("resend_delivery_missing_id", status_code=response.status_code)
+            return EmailDeliveryResult(
+                sent=False,
+                status="delivery_failed",
+                detail="Resend API response did not include a valid email ID.",
+            )
+
         return EmailDeliveryResult(
-            sent=False,
-            status="dev_outbox",
-            detail="Saved preview email to apps/api/.dev_outbox (SMTP not configured).",
+            sent=True,
+            status="sent",
+            detail="Email accepted by Resend API.",
         )
+
+
+def build_email_provider(settings: Settings) -> EmailProvider:
+    """Instantiate the configured outbound email delivery provider."""
+    if settings.EMAIL_PROVIDER == "resend":
+        return ResendEmailProvider(settings)
+    return SmtpEmailProvider(settings)
 
 
 def _render_branded_email(
@@ -259,7 +411,7 @@ class AuthEmailService:
 
     def __init__(self, settings: Settings, provider: EmailProvider | None = None) -> None:
         self._settings = settings
-        self._provider: EmailProvider = provider or SmtpEmailProvider(settings)
+        self._provider: EmailProvider = provider or build_email_provider(settings)
 
     async def send_verification_email(
         self,

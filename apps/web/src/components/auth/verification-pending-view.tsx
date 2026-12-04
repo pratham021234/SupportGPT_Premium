@@ -12,12 +12,18 @@ export function VerificationPendingView() {
   const initialEmail = searchParams.get("email") ?? "";
   const sentParam = searchParams.get("sent");
   const deliveryStatus = searchParams.get("status");
+  const initialStatus = deliveryStatus ?? (sentParam === "true" ? "sent" : null);
 
   const [email, setEmail] = useState(initialEmail);
   const [loading, setLoading] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
-  const [smtpConfigured, setSmtpConfigured] = useState<boolean | null>(
-    sentParam === "true" ? true : deliveryStatus === "smtp_unconfigured" ? false : null,
+  const [currentStatus, setCurrentStatus] = useState<string | null>(initialStatus);
+  const [emailDeliveryConfigured, setEmailDeliveryConfigured] = useState<boolean | null>(
+    sentParam === "true"
+      ? true
+      : deliveryStatus === "smtp_unconfigured" || deliveryStatus === "provider_unconfigured"
+        ? false
+        : null,
   );
   const [error, setError] = useState<string | null>(null);
 
@@ -35,9 +41,29 @@ export function VerificationPendingView() {
     setLoading(true);
     try {
       const resp = await resendVerificationEmail(trimmed);
-      setFeedback(resp.message);
       if (typeof resp.email_delivery_configured === "boolean") {
-        setSmtpConfigured(resp.email_delivery_configured);
+        setEmailDeliveryConfigured(resp.email_delivery_configured);
+      }
+      if (resp.delivery_status) {
+        setCurrentStatus(resp.delivery_status);
+      }
+
+      if (resp.delivery_status === "sent") {
+        setFeedback(
+          "Verification email was accepted by our email provider. Check your inbox and spam folder for the link.",
+        );
+      } else if (resp.delivery_status === "delivery_failed") {
+        setError(
+          "We could not deliver the verification email right now. Please try again shortly or contact support.",
+        );
+      } else if (
+        resp.email_delivery_configured === false ||
+        resp.delivery_status === "provider_unconfigured" ||
+        resp.delivery_status === "smtp_unconfigured"
+      ) {
+        setError("Email delivery is not configured in this environment, so no email was sent.");
+      } else {
+        setFeedback(resp.message);
       }
     } catch (err) {
       if (err instanceof ApiClientError) {
@@ -64,20 +90,43 @@ export function VerificationPendingView() {
         </div>
       </div>
 
-      {sentParam === "true" ? (
+      {currentStatus === "sent" ? (
         <p className="text-sm leading-relaxed text-ink-secondary">
           We sent a verification link{initialEmail ? ` to ${initialEmail}` : ""}. Open the message
           and click the verification button to activate your workspace.
         </p>
-      ) : deliveryStatus === "dev_outbox" ? (
+      ) : currentStatus === "dev_outbox" ? (
         <div className="flex items-start gap-2.5 rounded-xl border border-line bg-elevated/60 p-4 text-xs leading-relaxed text-ink-secondary sm:text-sm">
           <Info className="mt-0.5 h-4 w-4 shrink-0 text-accent" aria-hidden="true" />
           <span>
-            Your account was created. SMTP is not configured, and development preview mode wrote the
-            verification message to <code className="font-mono">apps/api/.dev_outbox</code>.
+            Your account was created. Outbound email is not configured, and development preview mode
+            wrote the verification message to{" "}
+            <code className="font-mono">apps/api/.dev_outbox</code>.
           </span>
         </div>
-      ) : deliveryStatus === "smtp_unconfigured" || smtpConfigured === false ? (
+      ) : currentStatus === "delivery_failed" ? (
+        <div className="flex items-start gap-2.5 rounded-xl border border-danger/30 bg-danger-soft p-4 text-xs leading-relaxed text-danger sm:text-sm">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>
+            Your account and workspace were saved,{" "}
+            <strong>but the verification email delivery request failed</strong>. Please try
+            resending below or contact support if the issue persists.
+          </span>
+        </div>
+      ) : currentStatus === "provider_unconfigured" ||
+        (emailDeliveryConfigured === false && currentStatus !== "smtp_unconfigured") ? (
+        <div className="flex items-start gap-2.5 rounded-xl border border-warn/30 bg-warn-soft p-4 text-xs leading-relaxed text-ink sm:text-sm">
+          <Info className="mt-0.5 h-4 w-4 shrink-0 text-warn" aria-hidden="true" />
+          <span>
+            Your account and workspace were saved,{" "}
+            <strong>
+              but outbound email provider configuration is missing in this environment
+            </strong>
+            , so no verification email could be sent. Configure your email provider credentials and
+            resend below.
+          </span>
+        </div>
+      ) : currentStatus === "smtp_unconfigured" ? (
         <div className="flex items-start gap-2.5 rounded-xl border border-warn/30 bg-warn-soft p-4 text-xs leading-relaxed text-ink sm:text-sm">
           <Info className="mt-0.5 h-4 w-4 shrink-0 text-warn" aria-hidden="true" />
           <span>

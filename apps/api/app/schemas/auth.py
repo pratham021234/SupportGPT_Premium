@@ -55,7 +55,13 @@ class RegisterResponse(BaseModel):
     organization_id: UUID
     organization_name: str
     verification_email_sent: bool
-    delivery_status: Literal["sent", "smtp_unconfigured", "delivery_failed", "dev_outbox"]
+    delivery_status: Literal[
+        "sent",
+        "smtp_unconfigured",
+        "provider_unconfigured",
+        "delivery_failed",
+        "dev_outbox",
+    ]
     expires_in_hours: int
     message: str
 

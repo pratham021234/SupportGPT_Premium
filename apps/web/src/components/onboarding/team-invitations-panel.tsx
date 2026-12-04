@@ -136,7 +136,14 @@ export function TeamInvitationsPanel({ onChanged }: { onChanged?: () => void | P
       });
       setEmailsInput("");
       setSelectedRoleIds(new Set());
-      setNotice(resp.message);
+      const hasFailedDelivery = resp.invitations.some(
+        (inv) => inv.delivery_status === "delivery_failed",
+      );
+      if (hasFailedDelivery) {
+        setError(resp.message);
+      } else {
+        setNotice(resp.message);
+      }
       await loadInvitations();
       await onChanged?.();
     } catch (err) {
@@ -152,11 +159,15 @@ export function TeamInvitationsPanel({ onChanged }: { onChanged?: () => void | P
     setNotice(null);
     try {
       const updated = await resendTeamInvitation(inv.id);
-      setNotice(
-        updated.delivery_status === "sent"
-          ? `Resent invitation email to ${updated.email}.`
-          : `Rotated invitation token for ${updated.email} (delivery status: ${updated.delivery_status ?? "smtp_unconfigured"}).`,
-      );
+      if (updated.delivery_status === "sent") {
+        setNotice(`Resent invitation email to ${updated.email}.`);
+      } else if (updated.delivery_status === "delivery_failed") {
+        setError(`Could not deliver invitation email to ${updated.email}. Please try again.`);
+      } else {
+        setNotice(
+          `Rotated invitation token for ${updated.email} (delivery status: ${updated.delivery_status ?? "provider_unconfigured"}).`,
+        );
+      }
       await loadInvitations();
       await onChanged?.();
     } catch (err) {

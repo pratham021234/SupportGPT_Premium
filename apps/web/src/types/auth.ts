@@ -1,4 +1,5 @@
-export type DeliveryStatus = "sent" | "smtp_unconfigured" | "delivery_failed" | "dev_outbox";
+export type DeliveryStatus =
+  "sent" | "smtp_unconfigured" | "provider_unconfigured" | "delivery_failed" | "dev_outbox";
 
 export interface OrganizationSummary {
   id: string;

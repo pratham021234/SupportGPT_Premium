@@ -283,14 +283,19 @@ class AuthService:
             )
         elif delivery.status == "dev_outbox":
             msg = (
-                "Account and workspace created. SMTP is not configured; a development-only "
-                "verification preview was written to apps/api/.dev_outbox."
+                "Account and workspace created. Outbound email is not configured; a "
+                "development-only verification preview was written to apps/api/.dev_outbox."
+            )
+        elif delivery.status in {"smtp_unconfigured", "provider_unconfigured"}:
+            msg = (
+                "Account and workspace created, but the verification email could not be delivered "
+                "because outbound email delivery is not configured. Configure your email provider "
+                "and request a new verification link."
             )
         else:
             msg = (
-                "Account and workspace created, but the verification email could not be delivered "
-                "because outbound SMTP is not configured or failed. Configure SMTP and request a "
-                "new verification link."
+                "Account and workspace created, but the verification email delivery request "
+                "failed. Please request a new verification link shortly."
             )
 
         return RegisterResponse(
@@ -452,7 +457,7 @@ class AuthService:
                 "If an unverified account matches that email address, a fresh verification email "
                 "has been processed."
             ),
-            email_delivery_configured=self._settings.is_smtp_configured,
+            email_delivery_configured=self._settings.is_email_delivery_configured,
             delivery_status=delivery_status,
         )
 
@@ -1015,7 +1020,7 @@ class AuthService:
                 "If an active account matches that email address, password reset instructions "
                 "have been processed."
             ),
-            email_delivery_configured=self._settings.is_smtp_configured,
+            email_delivery_configured=self._settings.is_email_delivery_configured,
             delivery_status=delivery_status,
         )
 

@@ -14,6 +14,7 @@ _ROOT_ENV_PATH = Path(__file__).resolve().parents[4] / ".env"
 
 EnvironmentName = Literal["development", "test", "staging", "production"]
 SameSitePolicy = Literal["lax", "strict", "none"]
+EmailProviderName = Literal["smtp", "resend"]
 
 _INSECURE_SECRET_MARKERS = (
     "dev-only",
@@ -144,6 +145,10 @@ class Settings(BaseSettings):
 
     # Contact & Optional Outbound Email
     CONTACT_NOTIFICATION_EMAIL: str | None = None
+    EMAIL_PROVIDER: EmailProviderName = "smtp"
+    EMAIL_HTTP_TIMEOUT_SECONDS: float = Field(default=10.0, gt=0.5, le=60.0)
+    RESEND_API_KEY: SecretStr | None = None
+    RESEND_FROM_EMAIL: str | None = None
     SMTP_HOST: str | None = None
     SMTP_PORT: int = Field(default=587, ge=1, le=65535)
     SMTP_USER: str | None = None
@@ -167,6 +172,13 @@ class Settings(BaseSettings):
     @classmethod
     def _validate_list_settings(cls, value: Any) -> list[str]:
         return _parse_string_list(value)
+
+    @field_validator("EMAIL_PROVIDER", mode="before")
+    @classmethod
+    def _normalize_email_provider(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            return value.strip().lower()
+        return value
 
     @field_validator("API_V1_PREFIX")
     @classmethod
@@ -216,9 +228,21 @@ class Settings(BaseSettings):
         )
 
     @property
+    def is_resend_configured(self) -> bool:
+        api_key = self.RESEND_API_KEY.get_secret_value().strip() if self.RESEND_API_KEY else ""
+        from_email = self.RESEND_FROM_EMAIL.strip() if self.RESEND_FROM_EMAIL else ""
+        return bool(api_key and from_email)
+
+    @property
+    def is_email_delivery_configured(self) -> bool:
+        if self.EMAIL_PROVIDER == "resend":
+            return self.is_resend_configured
+        return self.is_smtp_configured
+
+    @property
     def is_contact_email_configured(self) -> bool:
         return bool(
-            self.is_smtp_configured
+            self.is_email_delivery_configured
             and self.CONTACT_NOTIFICATION_EMAIL
             and self.CONTACT_NOTIFICATION_EMAIL.strip()
         )

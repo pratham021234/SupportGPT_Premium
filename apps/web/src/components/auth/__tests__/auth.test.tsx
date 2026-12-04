@@ -7,6 +7,7 @@ import { ResetPasswordForm } from "@/components/auth/reset-password-form";
 import { SessionsManager } from "@/components/auth/sessions-manager";
 import { SignInForm } from "@/components/auth/sign-in-form";
 import { SignUpForm } from "@/components/auth/sign-up-form";
+import { VerificationPendingView } from "@/components/auth/verification-pending-view";
 import { VerifyEmailView } from "@/components/auth/verify-email-view";
 import * as apiClient from "@/lib/api-client";
 import * as authProvider from "@/providers/auth-provider";
@@ -278,5 +279,75 @@ describe("Authentication frontend flows", () => {
     await waitFor(() => {
       expect(logoutOthersSpy).toHaveBeenCalledWith(false);
     });
+  });
+
+  it("distinguishes accepted, failed, and unconfigured delivery states on verification-pending", async () => {
+    const user = userEvent.setup({ delay: null });
+    mockSearchParams = new URLSearchParams({
+      email: "elena@northstar.example",
+      sent: "false",
+      status: "provider_unconfigured",
+    });
+
+    const resendSpy = vi.spyOn(apiClient, "resendVerificationEmail");
+    render(<VerificationPendingView />);
+
+    expect(
+      screen.getByText(/outbound email provider configuration is missing in this environment/i),
+    ).toBeInTheDocument();
+
+    resendSpy.mockResolvedValueOnce({
+      message:
+        "If an unverified account matches that email address, a fresh verification email has been processed.",
+      email_delivery_configured: false,
+      delivery_status: "provider_unconfigured",
+    });
+    await user.click(screen.getByRole("button", { name: /resend verification email/i }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /email delivery is not configured in this environment/i,
+    );
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+
+    resendSpy.mockResolvedValueOnce({
+      message:
+        "If an unverified account matches that email address, a fresh verification email has been processed.",
+      email_delivery_configured: true,
+      delivery_status: "delivery_failed",
+    });
+    await user.click(screen.getByRole("button", { name: /resend verification email/i }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /we could not deliver the verification email right now/i,
+    );
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+
+    resendSpy.mockResolvedValueOnce({
+      message:
+        "If an unverified account matches that email address, a fresh verification email has been processed.",
+      email_delivery_configured: true,
+      delivery_status: "sent",
+    });
+    await user.click(screen.getByRole("button", { name: /resend verification email/i }));
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      /verification email was accepted by our email provider/i,
+    );
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("displays delivery failure alert on forgot-password when provider rejects delivery", async () => {
+    const user = userEvent.setup({ delay: null });
+    vi.spyOn(apiClient, "forgotPasswordRequest").mockResolvedValue({
+      message:
+        "If an active account matches that email address, password reset instructions have been processed.",
+      email_delivery_configured: true,
+      delivery_status: "delivery_failed",
+    });
+
+    render(<ForgotPasswordForm />);
+    await user.type(screen.getByLabelText(/work email/i), "elena@northstar.example");
+    await user.click(screen.getByRole("button", { name: /send reset instructions/i }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /we could not deliver the password reset email right now/i,
+    );
   });
 });
